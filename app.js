@@ -1,7 +1,6 @@
 import {
   MINUTE, ROUNDS_PER_CYCLE, DURATION_LIMITS, PHASES,
-  initialState, restoreState, remaining, updateSettings, startTimer,
-  pauseTimer, finishBreak, finishFocus, overtimeElapsed, settleTimer, dayStart, addDays,
+  initialState, restoreState, remaining, overtimeElapsed, dayStart, addDays,
   periodFor, durationOf, recordsIn,
 } from "./model.mjs";
 import { calendarMarkup, clockText, clockTime, parseClock, timeOnDate, dateKey, pad, safe, shortDate, timeRange } from "./calendar.mjs";
@@ -18,6 +17,9 @@ const icons = {
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
   "sound-on": '<path d="M4 10v4h4l5 4V6l-5 4H4Zm12-1a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
   "sound-off": '<path d="M4 10v4h4l5 4V6l-5 4H4Zm12 0 4 4m0-4-4 4"/>',
+  logout: '<path d="M10 5H5v14h5m-1-7h10m-4-4 4 4-4 4"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
+  skip: '<path d="M5 5.5v13l10-6.5ZM19 6v12"/>',
   pause: '<path d="M9 6v12m6-12v12" stroke-width="2.75"/>',
   tag: '<path d="m3.5 12 8.7 8.4 8.3-8.3-8.7-8.4H3.5v8.3Z"/><circle cx="8" cy="8" r=".8"/>',
   note: '<path d="M7 3.5h7l4 4V20H6V3.5Zm7 0v4.2h4M9 12h6m-6 3.5h6"/>',
@@ -39,7 +41,9 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
   const source = token.attrGet("src");
   return /^data:/i.test(source) ? label : `<a href="${safe(source)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 };
-const storageKey = "pomo-grid-v1";
+const legacyStorageKeys = ["pomo-grid-v1", "pomo-studio-v1"];
+const accountChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("pomo-grid-account") : null;
+const noteWriter = crypto.randomUUID();
 const noTask = "No task";
 const recordType = { complete: "Pomodoro", partial: "Ended early", manual: "Manual session" };
 const headlineDate = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" });
@@ -47,13 +51,22 @@ const monthDate = new Intl.DateTimeFormat("en", { month: "long", year: "numeric"
 const recordDateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
 let state = initialState();
-let memoryOnly = false;
+let session = null;
+let registering = false;
+let checkingSession = false;
+let pendingDraft;
+let noteRevision = 0;
+let noteSaveTimer;
+let noteSaveFailed = false;
+let nextDeadlineAttempt = 0;
+let confirmation;
 let view = "focus";
 let range = "day";
 let viewDate = dayStart(Date.now());
 let dayKey = dateKey(viewDate);
 let taskFilter = "";
 let currentRecord = null;
+let recordFormId;
 let audio;
 let toastTimeout;
 let checkingDeadline = false;
@@ -62,27 +75,202 @@ let shownDraft;
 let previewAnchor;
 let previewTimeout;
 
-function read() {
-  if (memoryOnly) return state;
+async function request(path, body, username, { keepalive = false } = {}) {
+  const method = body === undefined ? "GET" : "POST";
+  const headers = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (username) headers["X-Pomo-User"] = username;
+  let response;
+  let payload;
   try {
-    const saved = localStorage.getItem(storageKey);
-    if (!saved) return initialState();
-    return restoreState(JSON.parse(saved));
+    response = await fetch(path, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin", cache: "no-store", keepalive,
+      signal: keepalive ? undefined : AbortSignal.timeout(10_000),
+    });
+    payload = await response.json();
   } catch {
-    return state;
+    throw new Error("Couldn’t reach the Pomo Grid server.");
+  }
+  if (!response.ok) {
+    const error = new Error(payload.error || "The server couldn’t complete that request.");
+    error.status = response.status;
+    throw error;
+  }
+  return payload;
+}
+
+function browserData() {
+  try {
+    for (const key of legacyStorageKeys) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const data = JSON.parse(raw);
+      if (data?.settings && data.timer && Array.isArray(data.records)) return { key, raw, data };
+    }
+  } catch {
+    // Existing browser data is optional.
+  }
+  return null;
+}
+
+function refreshImportBanner() {
+  $("#import-banner").hidden = !browserData();
+}
+
+function applyPacket(packet) {
+  if (packet.version < session.version) return;
+  session.clockOffset = packet.now - Date.now();
+  if (packet.version === session.version) return;
+  session.version = packet.version;
+  state = restoreState(packet.state);
+  render();
+}
+
+function openAccount(packet) {
+  session = { username: packet.username, version: -1, clockOffset: 0, queue: Promise.resolve() };
+  $("#auth-form").reset();
+  if ($("#auth-dialog").open) $("#auth-dialog").close();
+  $("#account-status").hidden = true;
+  $("#account-name").textContent = packet.username;
+  $("#app-shell").hidden = false;
+  refreshImportBanner();
+  applyPacket(packet);
+  route();
+  renderClock();
+}
+
+function setAuthMode(register) {
+  registering = register;
+  const form = $("#auth-form");
+  form.elements.password.value = "";
+  form.elements.password.minLength = register ? 15 : 1;
+  form.elements.password.autocomplete = register ? "new-password" : "current-password";
+  $("#auth-heading").textContent = register ? "Create a Pomo Grid account" : "Sign in to Pomo Grid";
+  $("#auth-submit").textContent = register ? "Create account" : "Sign in";
+  $("#auth-switch").textContent = register ? "Back to sign in" : "Create an account";
+  $("#auth-hint").hidden = !register;
+  $("#auth-error").hidden = true;
+}
+
+function lockAccount() {
+  session = null;
+  state = initialState();
+  pendingDraft = null;
+  noteSaveFailed = false;
+  shownDraft = undefined;
+  currentRecord = null;
+  confirmation = null;
+  checkingDeadline = false;
+  nextDeadlineAttempt = 0;
+  clearTimeout(noteSaveTimer);
+  clearTimeout(toastTimeout);
+  $("#toast").hidden = true;
+  $("#app-shell").hidden = true;
+  $("#account-status").hidden = true;
+  $("#account-name").textContent = "";
+  document.title = "Pomo Grid";
+  hideCalendarPreview();
+  for (const element of $$("#daily-activity, #period-activity, #recent-records, #task-breakdown, #calendar-preview-note, #session-note-preview, #task-suggestions, #task-filter, #record-note-preview")) {
+    element.replaceChildren();
+  }
+  for (const element of $$("#record-date-label, #record-summary, #task-text, #confirm-text")) {
+    element.textContent = "";
+  }
+  $("#session-note").value = "";
+  $("#task-form").reset();
+  $("#record-form").reset();
+  for (const dialog of $$("dialog[open]:not(#auth-dialog)")) dialog.close();
+  $("#auth-form").reset();
+  setAuthMode(false);
+  if (!$("#auth-dialog").open) $("#auth-dialog").showModal();
+}
+
+async function checkSession() {
+  if (checkingSession || (!session && $("#auth-dialog").open)) return;
+  checkingSession = true;
+  const context = session;
+  try {
+    const packet = await request("/api/session", undefined, context?.username);
+    if (context !== session) return;
+    if (context) {
+      applyPacket(packet);
+      if (pendingDraft && noteSaveFailed) flushDraft();
+    } else openAccount(packet);
+  } catch (error) {
+    if (context !== session) return;
+    if (error.status === 401) lockAccount();
+    else if (!context) {
+      $("#account-message").textContent = error.message;
+      $("#retry-session").hidden = false;
+    }
+  } finally {
+    checkingSession = false;
   }
 }
 
-function persist(next) {
-  state = next;
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(state));
-    memoryOnly = false;
-    return true;
-  } catch {
-    memoryOnly = true;
-    return false;
-  }
+function runForAccount(operation) {
+  const context = session;
+  if (!context) return Promise.resolve(null);
+  const result = context.queue.then(async () => {
+    if (session !== context) return null;
+    try {
+      return await operation(context);
+    } catch (error) {
+      if (session !== context) return null;
+      if (error.status === 401) lockAccount();
+      else {
+        if (pendingDraft) {
+          noteSaveFailed = true;
+          renderNoteStatus();
+        }
+        announce(error.message);
+      }
+      return null;
+    }
+  });
+  context.queue = result;
+  return result;
+}
+
+function update(action) {
+  return runForAccount(async context => {
+    const draft = pendingDraft;
+    if (action.type === "draft" && !draft) return true;
+    const previousVersion = context.version;
+    const packet = await request("/api/actions", { ...action, ...(draft && { draft }) }, context.username,
+      { keepalive: action.type === "draft" });
+    if (session !== context) return null;
+    if (pendingDraft === draft && packet.draftSaved) pendingDraft = null;
+    noteSaveFailed = !packet.draftSaved;
+    applyPacket(packet);
+    if (draft && packet.version === previousVersion && view === "focus") renderNotes();
+    else renderNoteStatus();
+    if (packet.message) announce(packet.message);
+    if (packet.sound) chime();
+    if (packet.version > previousVersion) accountChannel?.postMessage("state");
+    return action.type === "draft" && !packet.draftSaved ? null : packet;
+  });
+}
+
+function flushDraft() {
+  clearTimeout(noteSaveTimer);
+  if (!pendingDraft) return Promise.resolve(true);
+  return update({ type: "draft" });
+}
+
+function saveDraftBeforeLeaving() {
+  if (!session || !pendingDraft || noteSaveFailed) return;
+  clearTimeout(noteSaveTimer);
+  request("/api/actions", { type: "draft", draft: pendingDraft }, session.username, { keepalive: true }).catch(() => {});
+}
+
+function renderNoteStatus() {
+  const hint = $("#note-save-status");
+  const label = pendingDraft
+    ? noteSaveFailed ? "This note is unsaved. Copy it before reloading." : "Saving note…"
+    : "Saved with your Pomodoro";
+  if (hint.textContent !== label) hint.textContent = label;
 }
 
 function announce(message) {
@@ -120,25 +308,6 @@ function chime() {
     oscillator.start(time);
     oscillator.stop(time + .33);
   });
-}
-
-async function update(mutate = () => {}, { draft } = {}) {
-  const apply = () => {
-    const next = read();
-    const now = Date.now();
-    // Persist the current draft in the same update as any timer changes.
-    if (draft && next.draft.id === draft.id) next.draft.text = draft.text;
-    const completion = settleTimer(next, now);
-    const message = mutate(next, now);
-    const transition = completion || settleTimer(next, now);
-    const saved = persist(next);
-    if (!draft || transition || state.draft.id !== draft.id) render();
-    if (!saved) announce("Browser storage is unavailable. Changes will be lost when you reload.");
-    else if (message || transition) announce(message || transition.message);
-    if (transition?.sound && state.settings.sound) chime();
-  };
-  if (navigator.locks) await navigator.locks.request(storageKey, apply);
-  else apply();
 }
 
 function durationText(ms) {
@@ -195,9 +364,13 @@ function summarize(entries) {
   return entries.reduce((total, item) => total + item.duration, 0);
 }
 
+function timerNow() {
+  return Date.now() + (session?.clockOffset ?? 0);
+}
+
 function renderTimer() {
   const { timer } = state;
-  const now = Date.now();
+  const now = timerNow();
   const left = remaining(timer, now);
   const value = countdownText(left);
   const digits = $("#timer-digits");
@@ -219,42 +392,47 @@ function renderTimer() {
   }
 
   const running = timer.status === "running";
-  const active = timer.status !== "idle";
+  const paused = timer.status === "paused";
   const focus = timer.phase === "focus";
-  const action = active ? (focus ? "Focus complete" : "Break complete") : PHASES[timer.phase].start;
+  const action = overtime ? (focus ? "Focus complete" : "Break complete") :
+    running ? "Pause" : paused ? "Resume" : PHASES[timer.phase].start;
   const primary = $("#start-timer");
   if (primary.lastElementChild.textContent !== action) {
-    primary.innerHTML = `${icon(active ? "check" : "play")}<span>${action}</span>`;
+    primary.innerHTML = `${icon(overtime ? "check" : running ? "pause" : "play")}<span>${action}</span>`;
   }
   primary.title = overtime && focus ? "Save the original focus time" : "";
 
-  const pause = $("#pause-timer");
-  pause.hidden = !running && timer.status !== "paused";
-  const pauseLabel = running ? "Pause timer" : "Resume timer";
-  if (!pause.hidden && pause.title !== pauseLabel) {
-    pause.title = pauseLabel;
-    pause.setAttribute("aria-label", pauseLabel);
-    pause.innerHTML = icon(running ? "pause" : "play");
+  const early = $("#early-timer");
+  early.hidden = !running && !paused;
+  const earlyLabel = focus ? "End focus" : "Skip break";
+  if (early.title !== earlyLabel) {
+    early.title = earlyLabel;
+    early.setAttribute("aria-label", earlyLabel);
+    early.innerHTML = icon(focus ? "stop" : "skip");
   }
 
   $("#timer-card").dataset.phase = timer.phase;
   $("#timer-phase").textContent = PHASES[timer.phase].label.toUpperCase();
-  const task = timer.phase === "focus" && active ? timer.task : state.task;
+  const task = focus && timer.status !== "idle" ? timer.task : state.task;
   $("#task-text").textContent = task || "Set a focus task";
   $("#choose-task").title = task || "Set a focus task";
 }
 
 function renderClock() {
-  const now = Date.now();
-  const key = dateKey(new Date(now));
+  if (!session) return;
+  const localNow = Date.now();
+  const now = timerNow();
+  const key = dateKey(new Date(localNow));
   if (key !== dayKey) {
-    if (dateKey(viewDate) === dayKey) viewDate = dayStart(now);
+    if (dateKey(viewDate) === dayKey) viewDate = dayStart(localNow);
     dayKey = key;
     render();
   }
-  if (state.timer.status === "running" && state.timer.deadline <= now && !checkingDeadline) {
+  if (state.timer.status === "running" && state.timer.deadline <= now && !checkingDeadline && now >= nextDeadlineAttempt) {
     checkingDeadline = true;
-    update().finally(() => { checkingDeadline = false; });
+    update({ type: "sync" }).then(result => {
+      if (!result) nextDeadlineAttempt = timerNow() + 4000;
+    }).finally(() => { checkingDeadline = false; });
   } else if (state.timer.status === "running") {
     const digits = $("#timer-digits");
     if (digits.textContent !== countdownText(remaining(state.timer, now))) renderTimer();
@@ -307,16 +485,18 @@ function renderMarkdown(container, value, empty) {
 }
 
 function renderNotes() {
-  if (shownDraft !== state.draft.id) {
-    shownDraft = state.draft.id;
+  const draft = pendingDraft ?? state.draft;
+  if (shownDraft !== draft.id) {
+    shownDraft = draft.id;
     noteMode = "write";
   }
   const editor = $("#session-note");
   const preview = $("#session-note-preview");
   editor.hidden = noteMode !== "write";
   preview.hidden = noteMode !== "preview";
-  if (editor.value !== state.draft.text) editor.value = state.draft.text;
-  if (!preview.hidden) renderMarkdown(preview, state.draft.text, "No notes yet.");
+  if (editor.value !== draft.text) editor.value = draft.text;
+  if (!preview.hidden) renderMarkdown(preview, draft.text, "No notes yet.");
+  renderNoteStatus();
   $("#notes-context").textContent = state.timer.phase === "focus" ? "Current Pomo" : "Next Pomo";
   $$("[data-note-mode]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.noteMode === noteMode));
@@ -441,6 +621,7 @@ function render() {
 }
 
 function route() {
+  if (!session) return;
   const requested = location.hash.slice(1);
   const next = requested === "timeline" ? "timeline" : "focus";
   if (view !== next) {
@@ -448,7 +629,7 @@ function route() {
     window.scrollTo(0, 0);
   }
   view = next;
-  $$(".page").forEach(page => { page.hidden = page.id !== `${view}-page`; });
+  $$("main > section.page").forEach(page => { page.hidden = page.id !== `${view}-page`; });
   $$(".navigation a").forEach(link => {
     if (link.dataset.page === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -456,43 +637,35 @@ function route() {
   render();
 }
 
-async function completeFocus(includeOvertime) {
-  const id = state.timer.id;
-  let finished = false;
-  await update((next, now) => {
-    if (next.timer.id !== id) return;
-    const previousCount = next.records.length;
-    finished = finishFocus(next, now, { includeOvertime });
-    if (next.records.length > previousCount) {
-      return includeOvertime ? "Focus session saved with overtime." : "Focus session saved.";
-    }
-  });
-  if (finished && view === "focus") $("#start-timer").focus();
+function timerAction(type, timer = state.timer) {
+  return update({ type, timerId: timer.id ?? null, phase: timer.phase });
 }
 
 function activateTimer() {
-  const { id, phase, status } = state.timer;
-  if (status !== "idle" && phase === "focus") {
-    completeFocus(false);
-    return;
-  }
-  if (status === "idle") unlockSound();
-  update((next, now) => {
-    if (next.timer.id !== id || next.timer.phase !== phase) return;
-    if (status === "idle") startTimer(next, now);
-    else finishBreak(next);
-  });
+  const { phase, status } = state.timer;
+  if (status === "idle" || status === "paused") unlockSound();
+  if (status === "overtime") timerAction(phase === "focus" ? "focus-complete" : "break-complete");
+  else timerAction({ idle: "start", running: "pause", paused: "resume" }[status]);
 }
 
-function pauseOrResumeTimer() {
-  const { id, status } = state.timer;
-  if (status !== "running" && status !== "paused") return;
-  if (status === "paused") unlockSound();
-  update((next, now) => {
-    if (next.timer.id !== id || next.timer.status !== status) return;
-    if (status === "running") pauseTimer(next.timer, now);
-    else startTimer(next, now);
-  });
+function confirmAction(title, description, label, action) {
+  confirmation = action;
+  $("#confirm-title").textContent = title;
+  $("#confirm-text").textContent = description;
+  $("#confirm-accept").textContent = label;
+  $("#confirm-dialog").showModal();
+}
+
+function confirmEarlyFinish() {
+  const timer = state.timer;
+  if (timer.status !== "running" && timer.status !== "paused") return;
+  if (timer.phase === "focus") {
+    confirmAction("End focus early?", "Your elapsed focus time and notes will be saved, and the next break will be ready.",
+      "End focus", () => timerAction("end-focus", timer));
+  } else {
+    confirmAction("Skip this break?", "The next focus timer will be ready to start.",
+      "Skip break", () => timerAction("skip-break", timer));
+  }
 }
 
 function renderRecordNote(value) {
@@ -512,6 +685,7 @@ function openRecord(record = null) {
   const dialog = $("#record-dialog");
   const { task, date, start, end, note } = $("#record-form").elements;
   currentRecord = record;
+  recordFormId = record?.id ?? crypto.randomUUID();
   const recent = Math.floor(Date.now() / MINUTE) * MINUTE;
   const reference = dateKey(viewDate) < dayKey && view === "timeline" ? new Date(viewDate).setHours(12, 0, 0, 0) : recent;
   const from = record?.start ?? reference - state.settings.focus * MINUTE;
@@ -543,9 +717,10 @@ function recordTime(timestamp, clock) {
   return parseClock(clockTime(timestamp)) === clock ? timestamp : timeOnDate(timestamp, clock);
 }
 
-function saveRecord(event) {
+async function saveRecord(event) {
   event.preventDefault();
-  const { task, date, start, end, note } = event.currentTarget.elements;
+  const form = event.currentTarget;
+  const { task, date, start, end, note } = form.elements;
   const original = currentRecord;
   const startClock = parseClock(start.value);
   const endClock = parseClock(end.value);
@@ -573,31 +748,20 @@ function saveRecord(event) {
   error.hidden = !error.textContent;
   if (!error.hidden) return;
 
-  const unchanged = original && from === original.start && to === original.end;
-  const record = {
-    id: original?.id || crypto.randomUUID(),
-    kind: original?.kind || "manual",
-    task: task.value.trim(),
-    note: note.value,
-    start: from,
-    end: to,
-    segments: unchanged ? original.segments : [[from, to]],
-  };
-  $("#record-dialog").close();
-  update(next => {
-    if (original) {
-      const index = next.records.findIndex(item => item.id === original.id);
-      if (index < 0) return "This session has already been deleted.";
-      next.records[index] = record;
-    } else {
-      next.records.push(record);
-    }
-    if (view === "timeline" && !original) {
-      viewDate = dayStart(from);
-      taskFilter = "";
-    }
-    return "Session saved.";
-  });
+  const record = { id: recordFormId, task: task.value.trim(), note: note.value, start: from, end: to };
+  const submit = form.querySelector("button[type=submit]");
+  submit.disabled = true;
+  const saved = await update({ type: "save-record", record, edit: Boolean(original) });
+  submit.disabled = false;
+  const dialog = $("#record-dialog");
+  if (!saved || recordFormId !== record.id || !dialog.open) return;
+
+  dialog.close();
+  if (view === "timeline" && !original) {
+    viewDate = dayStart(from);
+    taskFilter = "";
+    renderTimeline();
+  }
 }
 
 function movePeriod(delta) {
@@ -612,15 +776,14 @@ function openSettingsDialog(dialog) {
 }
 
 function bindSettings(form, message) {
-  form.addEventListener("submit", event => {
+  form.addEventListener("submit", async event => {
     event.preventDefault();
     const inputs = [...form.querySelectorAll("input[name]")];
     const changes = Object.fromEntries(inputs.map(input => [input.name, input.valueAsNumber]));
-    form.closest("dialog").close();
-    update((next, now) => {
-      updateSettings(next, changes, now);
-      return message;
-    });
+    if (await update({ type: "settings", changes })) {
+      form.closest("dialog").close();
+      announce(message);
+    }
   });
 }
 
@@ -630,16 +793,16 @@ $$("[data-icon]").forEach(element => {
   element.setAttribute("aria-hidden", "true");
   element.innerHTML = buttonIcon(element.dataset.icon);
 });
-state = read();
-
 $("#start-timer").addEventListener("click", activateTimer);
-$("#pause-timer").addEventListener("click", pauseOrResumeTimer);
-$("#overtime-timer").addEventListener("click", () => completeFocus(true));
+$("#early-timer").addEventListener("click", confirmEarlyFinish);
+$("#overtime-timer").addEventListener("click", async () => {
+  if (await timerAction("include-overtime") && state.timer.phase !== "focus" && view === "focus") $("#start-timer").focus();
+});
 $("#edit-durations").addEventListener("click", () => openSettingsDialog($("#duration-dialog")));
 $("#toggle-sound").addEventListener("click", () => {
   const enabled = !state.settings.sound;
   unlockSound(enabled);
-  update((next, now) => { updateSettings(next, { sound: enabled }, now); });
+  update({ type: "settings", changes: { sound: enabled } });
 });
 
 $("[data-edit-goal]").addEventListener("click", () => openSettingsDialog($("#goal-dialog")));
@@ -650,10 +813,13 @@ $("#open-daily-timeline").addEventListener("click", () => {
 });
 
 $("#session-note").addEventListener("input", event => {
-  const draft = { id: state.draft.id, text: event.currentTarget.value };
-  state.draft = draft;
-  update(undefined, { draft });
+  pendingDraft = { id: state.draft.id, text: event.currentTarget.value, writer: noteWriter, sequence: ++noteRevision };
+  noteSaveFailed = false;
+  renderNoteStatus();
+  clearTimeout(noteSaveTimer);
+  noteSaveTimer = setTimeout(flushDraft, 250);
 });
+$("#session-note").addEventListener("blur", flushDraft);
 $$("[data-note-mode]").forEach(button => button.addEventListener("click", () => {
   noteMode = button.dataset.noteMode;
   renderNotes();
@@ -664,14 +830,10 @@ $("#choose-task").addEventListener("click", () => {
   $("#task-form").elements.task.value = timer.phase === "focus" && timer.status !== "idle" ? timer.task : task;
   $("#task-dialog").showModal();
 });
-$("#task-form").addEventListener("submit", event => {
+$("#task-form").addEventListener("submit", async event => {
   event.preventDefault();
   const name = event.currentTarget.elements.task.value.trim();
-  $("#task-dialog").close();
-  update(next => {
-    next.task = name;
-    if (next.timer.phase === "focus" && next.timer.status !== "idle") next.timer.task = name;
-  });
+  if (await update({ type: "task", task: name })) $("#task-dialog").close();
 });
 
 $("#record-form").addEventListener("submit", saveRecord);
@@ -687,15 +849,17 @@ for (const input of $$("#record-form .clock-input")) {
     updateRecordTimeHint();
   });
 }
-$("#delete-record").addEventListener("click", () => $("#confirm-dialog").showModal());
-$("#confirm-accept").addEventListener("click", () => {
+$("#delete-record").addEventListener("click", () => {
   const id = currentRecord.id;
-  $("#confirm-dialog").close();
-  $("#record-dialog").close();
-  update(next => {
-    next.records = next.records.filter(record => record.id !== id);
-    return "Session deleted.";
+  confirmAction("Delete this session?", "It will be removed from your timeline and focus totals.", "Delete session", async () => {
+    if (await update({ type: "delete-record", id })) $("#record-dialog").close();
   });
+});
+$("#confirm-accept").addEventListener("click", () => {
+  const action = confirmation;
+  confirmation = null;
+  $("#confirm-dialog").close();
+  action?.();
 });
 $$("[data-close]").forEach(button => button.addEventListener("click", () => button.closest("dialog").close()));
 $$("[data-add-record]").forEach(button => button.addEventListener("click", () => openRecord()));
@@ -798,15 +962,97 @@ document.addEventListener("click", event => {
 });
 addEventListener("hashchange", route);
 addEventListener("storage", event => {
-  if (event.key === storageKey || event.key === null) {
-    state = read();
-    render();
+  if (session && (event.key === null || legacyStorageKeys.includes(event.key))) refreshImportBanner();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) saveDraftBeforeLeaving();
+  else if (session) {
+    checkSession();
     renderClock();
   }
 });
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) renderClock();
+addEventListener("pagehide", saveDraftBeforeLeaving);
+accountChannel?.addEventListener("message", () => {
+  if (session) checkSession();
 });
-route();
-renderClock();
+setInterval(() => { if (session && !document.hidden) checkSession(); }, 15_000);
 setInterval(renderClock, 200);
+
+$("#auth-dialog").addEventListener("cancel", event => event.preventDefault());
+$("#auth-switch").addEventListener("click", () => {
+  setAuthMode(!registering);
+  const { username, password } = $("#auth-form").elements;
+  (username.value ? password : username).focus();
+});
+$("#auth-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = $("#auth-submit");
+  const switchMode = $("#auth-switch");
+  const output = $("#auth-error");
+  const { username, password } = form.elements;
+  output.hidden = true;
+  submit.disabled = true;
+  switchMode.disabled = true;
+  try {
+    const packet = await request(registering ? "/api/register" : "/api/login", { username: username.value, password: password.value });
+    openAccount(packet);
+    accountChannel?.postMessage("session");
+  } catch (error) {
+    output.textContent = error.message;
+    output.hidden = false;
+    password.select();
+  } finally {
+    submit.disabled = false;
+    switchMode.disabled = false;
+  }
+});
+$("#retry-session").addEventListener("click", checkSession);
+
+function signOut() {
+  return runForAccount(async context => {
+    await request("/api/logout", {}, context.username);
+    if (session !== context) return;
+    lockAccount();
+    accountChannel?.postMessage("session");
+  });
+}
+
+$("#logout").addEventListener("click", async () => {
+  const button = $("#logout");
+  button.disabled = true;
+  try {
+    if (await flushDraft()) {
+      await signOut();
+    } else if (session) {
+      confirmAction("Log out with an unsaved note?", "Copy the unsaved note before logging out if you want to keep it.",
+        "Log out", signOut);
+    }
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#import-data").addEventListener("click", () => {
+  const legacy = browserData();
+  if (!legacy || !session) return;
+  confirmAction("Import browser data?", `Move the saved sessions and notes from this browser into ${session.username}?`,
+    "Import data", async () => {
+      if (!await flushDraft()) return;
+      await runForAccount(async context => {
+        const packet = await request("/api/import", legacy.data, context.username);
+        if (session !== context) return;
+        try {
+          if (localStorage.getItem(legacy.key) === legacy.raw) localStorage.removeItem(legacy.key);
+        } catch {
+          // The server has committed the import even if this browser cannot clear its old copy.
+        }
+        applyPacket(packet);
+        refreshImportBanner();
+        announce(packet.message);
+        accountChannel?.postMessage("state");
+      });
+    });
+});
+
+checkSession();

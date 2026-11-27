@@ -11,7 +11,11 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <div class="shell">
+  <div class="account-status" id="account-status">
+    <p id="account-message" role="status">Checking session…</p>
+    <button class="button" id="retry-session" type="button" hidden>Try again</button>
+  </div>
+  <div class="shell" id="app-shell" hidden>
     <aside class="sidebar">
       <a href="#focus" class="brand" aria-label="Pomo Grid home">
         <span class="brand-mark" data-icon="logo"></span>
@@ -21,8 +25,16 @@
         <a href="#focus" data-page="focus" aria-current="page"><span data-icon="timer"></span><span>Focus timer</span></a>
         <a href="#timeline" data-page="timeline"><span data-icon="chart"></span><span>Timeline</span></a>
       </nav>
+      <div class="account-bar">
+        <span id="account-name"></span>
+        <button class="button logout-button" type="button" id="logout" aria-label="Log out"><span data-icon="logout"></span><span class="logout-label">Log out</span></button>
+      </div>
     </aside>
     <main>
+      <div class="page import-banner" id="import-banner" hidden>
+        <p>Saved browser data is available to import.</p>
+        <button class="button" type="button" id="import-data">Import browser data</button>
+      </div>
       <section id="focus-page" class="page" aria-labelledby="focus-heading">
         <header class="page-heading">
           <h1 id="focus-heading">Focus</h1>
@@ -52,7 +64,7 @@
               </div>
               <div class="timer-controls">
                 <button class="button primary start-button" type="button" id="start-timer"><span data-icon="play"></span><span>Start focus</span></button>
-                <button class="button icon-button" type="button" id="pause-timer" aria-label="Pause timer" title="Pause timer" hidden><span data-icon="pause"></span></button>
+                <button class="button icon-button" type="button" id="early-timer" aria-label="End focus" title="End focus" hidden><span data-icon="stop"></span></button>
               </div>
               <button class="task-button" type="button" id="choose-task"><span data-icon="tag"></span><span id="task-text">Set a focus task</span></button>
             </section>
@@ -67,7 +79,7 @@
               </div>
               <textarea id="session-note" aria-label="Current session notes" maxlength="8000" spellcheck="true" placeholder="Write a note in Markdown…"></textarea>
               <div class="note-preview markdown" id="session-note-preview" aria-label="Markdown preview" hidden></div>
-              <p class="note-hint">Saved with your Pomodoro</p>
+              <p class="note-hint" id="note-save-status">Saved with your Pomodoro</p>
             </section>
           </div>
           <div class="dashboard-side">
@@ -130,6 +142,21 @@
 
     </main>
   </div>
+
+  <dialog id="auth-dialog" aria-labelledby="auth-heading">
+    <form class="dialog-form auth-form" id="auth-form" method="dialog">
+      <div class="auth-heading">
+        <span class="brand-mark" data-icon="logo" aria-hidden="true"></span>
+        <h2 id="auth-heading">Sign in to Pomo Grid</h2>
+      </div>
+      <label class="field">Username<input name="username" autocomplete="username" maxlength="32" required autocapitalize="off" spellcheck="false"></label>
+      <label class="field">Password<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+      <p id="auth-hint" class="muted" hidden>Use a username with 3–32 letters, digits, underscores or hyphens and a password with at least 15 characters.</p>
+      <p class="form-error" id="auth-error" role="alert" hidden></p>
+      <button class="button primary" type="submit" id="auth-submit">Sign in</button>
+      <button class="auth-switch" type="button" id="auth-switch">Create an account</button>
+    </form>
+  </dialog>
 
   <dialog id="duration-dialog" aria-labelledby="duration-title">
     <form id="duration-form" class="dialog-form">

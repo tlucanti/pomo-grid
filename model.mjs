@@ -104,6 +104,8 @@ function saveTimerRecord(state, kind) {
     kind,
     task: timer.task,
     note: state.draft.text,
+    draftId: state.draft.id,
+    noteEdit: state.draft.noteEdit,
     start: timer.startedAt,
     end: timer.segments.at(-1)[1],
     segments: timer.segments,

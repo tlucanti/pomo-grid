@@ -1,29 +1,34 @@
 # Pomo Grid
 
-A local Pomodoro timer with session notes and a focus calendar. No account or installation is required.
+A Pomodoro timer with Markdown notes and a focus calendar. Each account has its own session history, drafts, active timer, and preferences.
 
-## Run
+## Run locally
+
+Use Node.js 24 and run this command from the project directory.
 
 ```sh
-python3 -m http.server 4173 --bind 127.0.0.1
+node server.mjs
 ```
 
-Open [Pomo Grid](http://localhost:4173). Use the same browser profile and URL to keep access to your preferences and history.
+Open [Pomo Grid](http://localhost:4173). Create a username and password to get started. Click **Log out** to end your browser session.
+
+The server stores data in `.data/pomo.sqlite`. Set `POMO_DB` to use a different database path or `PORT` to change the local port. Back up the SQLite database using SQLite’s backup tools, or copy the database directory while the server is stopped. For access through an HTTPS reverse proxy, set `POMO_ORIGIN` to the public HTTPS origin and preserve the original Host header. The server listens on loopback.
+
+If you used the previous browser-only version, open the same address in the same browser and use **Import browser data** after signing in to the account that should receive it. The import keeps existing account sessions and adds browser sessions that are missing. A new account also takes the browser preferences and timer state.
 
 ## Timer and notes
 
-- Choose **Edit durations** on the focus screen to change focus, short break, and long break lengths. Editing an active timer keeps its elapsed time. Use the **Sound** button next to it to toggle completion chimes.
-- The timer follows **Start focus → Focus complete → Start break → Break complete**. Completing a focus session saves its elapsed focus time and advances the round, even if you finish early. The fourth round leads to a long break.
-- After one minute of focus overtime, **Include overtime** becomes available and saves the original time plus all overtime. Break overtime is displayed until you click **Break complete**.
-- Use **Set a focus task** to label a session. The pause control can pause or resume either timer.
-- Write a note and use **Preview** to view its Markdown. Notes save as you type and attach to recorded focus sessions. Notes you write during a break belong to the next Pomodoro. Standard Markdown includes headings, lists, links, code, quotes, and tables. Image references open as links.
-- Reloading restores the countdown or overtime counter. Overtime uses the time elapsed since the countdown ended.
+- Choose **Edit durations** to change focus, short break, and long break lengths. Editing an active timer keeps its elapsed time. Use **Sound** to toggle completion chimes.
+- Start each focus session and break manually. **Focus complete** and **Break complete** appear when the corresponding countdown ends. The fourth focus round leads to a long break.
+- Use **End focus** or **Skip break** during a countdown. Confirming an early focus finish records the elapsed focus time and notes and advances to the next break.
+- After one minute of focus overtime, **Include overtime** saves the original time plus all overtime. Break overtime is displayed until you complete the break.
+- Use **Set a focus task** to label a session. Markdown notes save as you type. Use **Preview** to see formatting.
 - Click the **Daily goal** panel to change the target in minutes.
 
 ## Calendar
 
-The focus page shows today’s calendar. Open **Timeline** for day, week, and month views, task filters, and recent sessions at the bottom. Hourly views shade times outside 09:00–18:00 on weekdays and all day on weekends. Each block shows the time range and a one-line note. Hover or focus a block to read its full Markdown notes, or click or tap it to edit. **Add session** records past work on a date you choose. Edit a session’s start and end times directly in 24-hour format, for example 09:30 or 0930. Existing session dates are fixed.
+The focus page shows today’s calendar. **Timeline** has day, week, and month views, task filters, and recent sessions. Hourly views shade times outside 09:00–18:00 on weekdays and all day on weekends. Hover or focus a block to read its Markdown notes, or open it to edit. **Add session** records past work on a date you choose. Edit start and end times directly in 24-hour format, for example 09:30 or 0930. Existing session dates are fixed.
 
-Focus totals use active time. Pauses and time outside the selected period are excluded. Sessions, drafts, and settings are stored in this browser. Clearing site data removes them.
+Focus totals use active time. Pauses and time outside the selected period are excluded.
 
 Markdown previews use the bundled [markdown-it 15.0.3](https://github.com/markdown-it/markdown-it) parser under its MIT license.

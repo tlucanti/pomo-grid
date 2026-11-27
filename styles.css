@@ -47,6 +47,11 @@ h1, h2, p { margin: 0; }
 .navigation a { display: flex; align-items: center; gap: 12px; padding: 13px 15px; min-height: 48px; border-radius: 10px; color: var(--muted); font-size: .94rem; font-weight: 620; border: 1px solid transparent; }
 .navigation a:hover { background: #1d2029; color: var(--text); }
 .navigation a[aria-current="page"] { color: var(--accent); background: #252c22; border-color: #333e2a; }
+.account-bar { margin-top: auto; display: grid; gap: 8px; padding: 0 4px; min-width: 0; }
+#account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .88rem; }
+.logout-button { justify-content: flex-start; }
+.account-status { min-height: 75vh; display: grid; place-content: center; gap: 12px; color: var(--muted); }
+.page.import-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-block: 16px 0; font-size: .9rem; color: var(--muted); }
 .goal-track, .breakdown-track { height: 6px; border-radius: 8px; background: #303644; overflow: hidden; }
 .goal-track span, .breakdown-track span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 220ms ease; }
 .goal-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
@@ -329,6 +334,12 @@ button.calendar-date:hover, .month-date:hover { background: #303648; }
 
 dialog { width: min(100% - 30px, 495px); max-height: calc(100% - 30px); padding: 0; color: var(--text); background: #1d212b; border: 1px solid #424b60; border-radius: 17px; box-shadow: 0 15px 75px #0008; }
 dialog::backdrop { background: #0b0d14b8; backdrop-filter: blur(3px); }
+#auth-dialog { max-width: 410px; }
+.auth-form { padding: 24px; }
+.auth-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.auth-heading h2 { font-size: 1.27rem; }
+.auth-switch { justify-self: center; border: 0; border-radius: 4px; background: transparent; color: var(--accent); font-weight: 630; }
+.auth-switch:hover { text-decoration: underline; text-underline-offset: 3px; }
 .dialog-form { display: grid; gap: 15px; padding: 20px; }
 .dialog-heading, .dialog-actions { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
 .dialog-heading h2 { font-weight: 720; letter-spacing: -.025em; font-size: 1.22rem; }
@@ -359,6 +370,9 @@ dialog::backdrop { background: #0b0d14b8; backdrop-filter: blur(3px); }
   .navigation { display: flex; gap: 4px; }
   .navigation a { padding: 7px 10px; min-height: 37px; gap: 6px; font-size: .84rem; }
   .navigation a svg { width: 16px; height: 16px; }
+  .account-bar { margin: 0; padding: 0; }
+  #account-name, .logout-label { display: none; }
+  .logout-button { width: 37px; min-height: 37px; padding: 0; justify-content: center; }
   .page { padding-top: 27px; }
   .timer-card { min-height: 434px; }
   .timer-ring { width: min(250px, 100%); }
