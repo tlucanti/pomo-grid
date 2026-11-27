@@ -106,18 +106,22 @@ export function clearDraft(state) {
   state.draft = { id: state.draft.id + 1, text: "" };
 }
 
-export function skipBreak(state, now) {
+export function leaveBreak(state) {
+  if (state.timer.phase === "focus") return;
   if (state.timer.phase === "long") state.shortBreaks = 0;
-  const active = state.timer.status !== "idle";
   state.timer = freshTimer("focus", state.settings);
-  if (active) startTimer(state, now);
 }
 
-export function finishOvertime(state, now) {
+export function overtimeElapsed(timer, now) {
+  return timer.status === "overtime" ? Math.max(0, now - timer.overtimeAt) : 0;
+}
+
+export function finishFocus(state, now, { includeOvertime = false } = {}) {
   const { timer, settings } = state;
-  if (timer.status !== "overtime") return false;
-  const last = timer.segments.at(-1);
-  if (now > timer.overtimeAt) {
+  if (timer.phase !== "focus" || timer.status !== "overtime") return false;
+  if (includeOvertime) {
+    if (overtimeElapsed(timer, now) < MINUTE) return false;
+    const last = timer.segments.at(-1);
     if (last?.[1] === timer.overtimeAt) last[1] = now;
     else timer.segments.push([timer.overtimeAt, now]);
   }
@@ -128,22 +132,18 @@ export function finishOvertime(state, now) {
   return true;
 }
 
-export function settleTimer(state, now, autoStart = true) {
+export function settleTimer(state, now) {
   const { timer, settings } = state;
   if (timer.status === "idle" || timer.status === "overtime" || remaining(timer, now) > 0) return null;
   const expiredAt = timer.status === "running" ? timer.deadline : now;
   if (timer.status === "running") pauseTimer(timer, expiredAt);
 
-  if (timer.phase === "focus") {
-    timer.status = "overtime";
-    timer.overtimeAt = expiredAt;
-    return { message: "Focus time is up. Click the overtime counter when you’re done.", sound: settings.sound };
-  }
+  timer.status = "overtime";
+  timer.overtimeAt = expiredAt;
   if (timer.phase === "short") state.shortBreaks += 1;
-  else state.shortBreaks = 0;
-  state.timer = freshTimer("focus", settings);
-  if (autoStart) startTimer(state, now);
-  return { message: autoStart ? "Break complete. Focus timer started." : "Break complete. Ready to focus?", sound: settings.sound };
+  if (timer.phase === "long") state.shortBreaks = 0;
+  const message = timer.phase === "focus" ? "Focus time is up." : "Break complete. Start focus when you’re ready.";
+  return { message, sound: settings.sound };
 }
 
 export function dayStart(date) {
