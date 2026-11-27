@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { applyAction, importBrowserState, RequestError } from "./account-state.mjs";
+import { applyAction, RequestError } from "./account-state.mjs";
 import { initialState } from "./model.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -61,6 +61,7 @@ const insertSession = database.prepare("INSERT INTO sessions (digest, account_id
 const deleteSession = database.prepare("DELETE FROM sessions WHERE digest = ?");
 const deleteExpired = database.prepare("DELETE FROM sessions WHERE expires_at <= ?");
 const updateAccount = database.prepare("UPDATE accounts SET state = ?, version = version + 1 WHERE id = ?");
+const checkDatabase = database.prepare("SELECT 1 FROM accounts LIMIT 1");
 
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -154,9 +155,9 @@ async function signIn(request, response, register) {
   const username = typeof input?.username === "string" ? input.username.trim() : "";
   const password = typeof input?.password === "string" ? input.password : "";
   const length = [...password].length;
-  if (!/^[A-Za-z0-9_-]{3,32}$/.test(username) || !length || length > 128 || (register && length < 15)) {
+  if (!/^[A-Za-z0-9_-]{3,32}$/.test(username) || !length || length > 128 || (register && length < 8)) {
     throw new RequestError(register ? 400 : 401, register
-      ? "Use a username with 3–32 letters, digits, underscores or hyphens and a password with 15–128 characters."
+      ? "Use a username with 3–32 letters, digits, underscores or hyphens and a password with 8–128 characters."
       : "Username or password is incorrect.");
   }
 
@@ -178,19 +179,19 @@ async function signIn(request, response, register) {
   return packet(row);
 }
 
-function writeAccount(request, apply) {
+function writeAccount(request, action) {
   database.exec("BEGIN IMMEDIATE");
   try {
     const row = accountFor(request, true);
     const state = JSON.parse(row.state);
-    const { snapshot, result = {} } = apply(state, row);
-    const serialized = JSON.stringify(snapshot);
+    const result = applyAction(state, action, Date.now());
+    const serialized = JSON.stringify(state);
     if (serialized !== row.state) {
       updateAccount.run(serialized, row.id);
       row.version += 1;
     }
     database.exec("COMMIT");
-    return { ...packet(row, snapshot), ...result };
+    return { ...packet(row, state), ...result };
   } catch (error) {
     database.exec("ROLLBACK");
     throw error;
@@ -213,14 +214,10 @@ async function api(request, response, path) {
     response.setHeader("Set-Cookie", cookie());
     return sendJson(response, 200, {});
   }
-  if (path === "/api/actions" || path === "/api/import") {
+  if (path === "/api/actions") {
     accountFor(request, true);
-    const importing = path === "/api/import";
-    const input = await readJson(request, importing ? 12 * 1024 * 1024 : 128 * 1024);
-    const output = writeAccount(request, (state, row) => importing
-      ? { snapshot: importBrowserState(state, input, row.version === 0), result: { message: "Browser data imported." } }
-      : { snapshot: state, result: applyAction(state, input, Date.now()) });
-    return sendJson(response, 200, output);
+    const input = await readJson(request, 128 * 1024);
+    return sendJson(response, 200, writeAccount(request, input));
   }
   throw new RequestError(404, "Not found.");
 }
@@ -238,6 +235,10 @@ const server = createServer(async (request, response) => {
   try {
     if (!allowedHosts.has(request.headers.host)) throw new RequestError(400, "Invalid host.");
     const path = new URL(request.url, "http://localhost").pathname;
+    if (request.method === "GET" && path === "/healthz") {
+      checkDatabase.get();
+      return sendJson(response, 200, { status: "ok" });
+    }
     if (path.startsWith("/api/")) return await api(request, response, path);
     const asset = assets.get(path);
     if (!asset) throw new RequestError(404, "Not found.");

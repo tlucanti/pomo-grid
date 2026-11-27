@@ -1,6 +1,5 @@
 import {
-  DURATION_LIMITS, MINUTE, PHASES, ROUNDS_PER_CYCLE, finishBreak, finishFocus,
-  initialState, pauseTimer, restoreState, settleTimer, startTimer, updateSettings,
+  DURATION_LIMITS, MINUTE, finishBreak, finishFocus, pauseTimer, settleTimer, startTimer, updateSettings,
 } from "./model.mjs";
 
 export class RequestError extends Error {
@@ -11,8 +10,6 @@ export class RequestError extends Error {
 }
 
 const timerActions = new Set(["start", "pause", "resume", "focus-complete", "end-focus", "include-overtime", "break-complete", "skip-break"]);
-const timerStatuses = new Set(["idle", "running", "paused", "overtime"]);
-const recordKinds = new Set(["complete", "partial", "manual"]);
 const dateLimit = 8_640_000_000_000_000;
 const settingRanges = { ...DURATION_LIMITS, goal: 960 };
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -38,20 +35,6 @@ function settingsChanges(value) {
     }
   }
   return changes;
-}
-
-function segmentsFrom(value, start, end) {
-  if (!Array.isArray(value)) throw new RequestError(400, "Invalid focus segments.");
-  let previous = start;
-  return value.map(segment => {
-    if (!Array.isArray(segment) || segment.length !== 2) throw new RequestError(400, "Invalid focus segments.");
-    const [from, to] = segment;
-    if (!validDate(from) || !validDate(to) || from < previous || to <= from || to > end) {
-      throw new RequestError(400, "Invalid focus segments.");
-    }
-    previous = to;
-    return [from, to];
-  });
 }
 
 function recordFields(value) {
@@ -145,73 +128,4 @@ export function applyAction(state, action, now) {
   }
   const transition = completion ?? settleTimer(state, now);
   return { draftSaved, message: message ?? transition?.message, sound: Boolean(transition?.sound && state.settings.sound) };
-}
-
-function legacyTimer(timer) {
-  if (!isObject(timer) || !Object.hasOwn(PHASES, timer.phase) || !timerStatuses.has(timer.status) ||
-      !Number.isSafeInteger(timer.duration) || timer.duration < MINUTE || timer.duration > DURATION_LIMITS[timer.phase] * MINUTE ||
-      !validCount(timer.left) || timer.left > timer.duration) throw new RequestError(400, "Invalid browser timer.");
-  const output = { phase: timer.phase, status: timer.status, duration: timer.duration, left: timer.left, segments: [] };
-  if (timer.status === "idle") return output;
-  if (!validId(timer.id) || !validDate(timer.startedAt)) throw new RequestError(400, "Invalid browser timer.");
-  Object.assign(output, {
-    id: timer.id, startedAt: timer.startedAt, task: text(timer.task ?? "", 80),
-    segments: segmentsFrom(timer.segments, timer.startedAt, dateLimit),
-  });
-  if (timer.status === "running") {
-    if (!validDate(timer.runningAt) || !validDate(timer.deadline) || timer.deadline < timer.runningAt ||
-        timer.runningAt < (output.segments.at(-1)?.[1] ?? timer.startedAt)) throw new RequestError(400, "Invalid browser timer.");
-    Object.assign(output, { runningAt: timer.runningAt, deadline: timer.deadline });
-  } else if (timer.status === "overtime") {
-    if (!validDate(timer.overtimeAt) || timer.overtimeAt < (output.segments.at(-1)?.[1] ?? timer.startedAt)) {
-      throw new RequestError(400, "Invalid browser timer.");
-    }
-    output.overtimeAt = timer.overtimeAt;
-  }
-  return output;
-}
-
-export function importBrowserState(state, source, isNew) {
-  if (!isObject(source) || !isObject(source.settings) || !source.timer || !Array.isArray(source.records)) {
-    throw new RequestError(400, "Couldn’t read the previous browser data.");
-  }
-  const legacy = restoreState(source);
-  const imported = {
-    settings: settingsChanges(legacy.settings),
-    timer: legacyTimer(source.timer),
-    round: legacy.round >= 1 && legacy.round <= ROUNDS_PER_CYCLE ? legacy.round : 1,
-    task: text(legacy.task, 80),
-    draft: { id: validCount(legacy.draft.id) ? legacy.draft.id : 0, text: text(legacy.draft.text, 8000) },
-    records: legacy.records.map(value => {
-      const record = recordFields(value);
-      if (!recordKinds.has(value.kind)) throw new RequestError(400, "Invalid browser session.");
-      return { ...record, kind: value.kind, segments: segmentsFrom(value.segments, record.start, record.end) };
-    }),
-  };
-  const ids = new Set(state.records.map(record => record.id));
-  const records = state.records.slice();
-  for (const record of imported.records) {
-    if (!ids.has(record.id)) records.push(record);
-    ids.add(record.id);
-  }
-  if (isNew) return { ...initialState(), ...imported, records };
-
-  const legacyActive = imported.timer.status !== "idle";
-  if (legacyActive && state.timer.status !== "idle") {
-    throw new RequestError(409, "Complete your account’s active timer before importing the browser timer.");
-  }
-  if (state.draft.text && imported.draft.text && state.draft.text !== imported.draft.text) {
-    throw new RequestError(409, "Save your current draft with a focus session before importing the browser draft.");
-  }
-  if (legacyActive && ids.has(imported.timer.id) && records.some(record => record.id === imported.timer.id)) {
-    throw new RequestError(409, "This browser timer already has a saved session in the account.");
-  }
-  return {
-    ...state,
-    records,
-    timer: legacyActive ? imported.timer : state.timer,
-    round: legacyActive ? imported.round : state.round,
-    task: legacyActive ? imported.task : state.task || imported.task,
-    draft: imported.draft.text ? { id: state.draft.id, text: imported.draft.text } : state.draft,
-  };
 }

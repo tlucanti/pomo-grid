@@ -1,0 +1,13 @@
+{
+  "name": "pomo-grid",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node --check app.js && node --check calendar.mjs && node --check model.mjs && node --check account-state.mjs && node --check server.mjs && node --check vendor/markdown-it.mjs && node --check scripts/healthcheck.mjs",
+    "healthcheck": "node scripts/healthcheck.mjs"
+  }
+}

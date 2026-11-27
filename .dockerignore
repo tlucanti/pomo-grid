@@ -1,0 +1,15 @@
+*
+!account-state.mjs
+!app.js
+!calendar.mjs
+!index.html
+!LICENSE
+!model.mjs
+!package.json
+!server.mjs
+!styles.css
+!scripts/
+!scripts/healthcheck.mjs
+!vendor/
+!vendor/markdown-it.mjs
+!vendor/markdown-it.LICENSE

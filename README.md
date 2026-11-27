@@ -4,17 +4,27 @@ A Pomodoro timer with Markdown notes and a focus calendar. Each account has its 
 
 ## Run locally
 
-Use Node.js 24 and run this command from the project directory.
+From a fresh clone, use Node.js 24 and start the server.
 
 ```sh
-node server.mjs
+node --run start
 ```
 
-Open [Pomo Grid](http://localhost:4173). Create a username and password to get started. Click **Log out** to end your browser session.
+Open [Pomo Grid](http://localhost:4173) and create an account. The Markdown renderer is included, and there are no packages to install. Run `node --run check` to check the JavaScript files.
 
-The server stores data in `.data/pomo.sqlite`. Set `POMO_DB` to use a different database path or `PORT` to change the local port. Back up the SQLite database using SQLite’s backup tools, or copy the database directory while the server is stopped. For access through an HTTPS reverse proxy, set `POMO_ORIGIN` to the public HTTPS origin and preserve the original Host header. The server listens on loopback.
+## Deploy with Docker Compose
 
-If you used the previous browser-only version, open the same address in the same browser and use **Import browser data** after signing in to the account that should receive it. The import keeps existing account sessions and adds browser sessions that are missing. A new account also takes the browser preferences and timer state.
+On a Linux host with Docker Engine and the Compose plugin, run the deployment script from the checkout.
+
+```sh
+./deploy.sh
+```
+
+The script builds the image, starts the app on `127.0.0.1:4173` using host networking, and waits for the health check. Set the deployment port with `POMO_PORT` in an optional `.env` file based on `.env.example`. For HTTPS access, point a reverse proxy on the host at that port, preserve the original Host header, and set `POMO_ORIGIN` to the public HTTPS origin.
+
+The container uses the checkout’s `.data/pomo.sqlite`, the same default database as a direct Node.js run. Stop the direct server before deploying to the same port. Start and rebuild with `./deploy.sh` after updating the checkout. Use `./deploy.sh --check` to validate the Compose configuration, `docker compose logs app` to inspect logs, and `docker compose stop` to stop the app. Back up the database with SQLite’s backup tools or copy the `.data` directory while the server is stopped.
+
+When running directly with Node.js, use `PORT` for a different local port or `POMO_DB` for a different database path.
 
 ## Timer and notes
 
@@ -27,7 +37,7 @@ If you used the previous browser-only version, open the same address in the same
 
 ## Calendar
 
-The focus page shows today’s calendar. **Timeline** has day, week, and month views, task filters, and recent sessions. Hourly views shade times outside 09:00–18:00 on weekdays and all day on weekends. Hover or focus a block to read its Markdown notes, or open it to edit. **Add session** records past work on a date you choose. Edit start and end times directly in 24-hour format, for example 09:30 or 0930. Existing session dates are fixed.
+The focus page shows today’s calendar. **Timeline** has day, week, and month views, task filters, and recent sessions. On phones, use the bottom navigation and tap a date in Week or Month to see the hourly calendar for that day. Hourly views shade times outside 09:00–18:00 on weekdays and all day on weekends. Hover or focus a block to read its Markdown notes, or open it to edit. **Add session** records past work on a date you choose. Edit start and end times directly in 24-hour format, for example 09:30 or 0930. Existing session dates are fixed.
 
 Focus totals use active time. Pauses and time outside the selected period are excluded.
 

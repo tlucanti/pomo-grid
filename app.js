@@ -41,7 +41,7 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
   const source = token.attrGet("src");
   return /^data:/i.test(source) ? label : `<a href="${safe(source)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 };
-const legacyStorageKeys = ["pomo-grid-v1", "pomo-studio-v1"];
+const mobileLayout = matchMedia("(max-width: 640px)");
 const accountChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("pomo-grid-account") : null;
 const noteWriter = crypto.randomUUID();
 const noTask = "No task";
@@ -100,24 +100,6 @@ async function request(path, body, username, { keepalive = false } = {}) {
   return payload;
 }
 
-function browserData() {
-  try {
-    for (const key of legacyStorageKeys) {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const data = JSON.parse(raw);
-      if (data?.settings && data.timer && Array.isArray(data.records)) return { key, raw, data };
-    }
-  } catch {
-    // Existing browser data is optional.
-  }
-  return null;
-}
-
-function refreshImportBanner() {
-  $("#import-banner").hidden = !browserData();
-}
-
 function applyPacket(packet) {
   if (packet.version < session.version) return;
   session.clockOffset = packet.now - Date.now();
@@ -134,7 +116,6 @@ function openAccount(packet) {
   $("#account-status").hidden = true;
   $("#account-name").textContent = packet.username;
   $("#app-shell").hidden = false;
-  refreshImportBanner();
   applyPacket(packet);
   route();
   renderClock();
@@ -144,7 +125,7 @@ function setAuthMode(register) {
   registering = register;
   const form = $("#auth-form");
   form.elements.password.value = "";
-  form.elements.password.minLength = register ? 15 : 1;
+  form.elements.password.minLength = register ? 8 : 1;
   form.elements.password.autocomplete = register ? "new-password" : "current-password";
   $("#auth-heading").textContent = register ? "Create a Pomo Grid account" : "Sign in to Pomo Grid";
   $("#auth-submit").textContent = register ? "Create account" : "Sign in";
@@ -552,11 +533,13 @@ function positionCalendarPreview(anchor, preview) {
 
 function renderCalendar(activity, records, start, end, calendarRange, defaultHour) {
   const scroll = activity.querySelector("[data-calendar-scroll]");
-  const key = `${calendarRange}:${dateKey(start)}`;
+  const compact = mobileLayout.matches;
+  const selectedDate = compact && calendarRange !== "day" ? viewDate : start;
+  const key = `${calendarRange}:${dateKey(start)}:${compact}:${dateKey(selectedDate)}`;
   const previous = activity.dataset.periodKey === key && scroll ? { top: scroll.scrollTop, left: scroll.scrollLeft } : null;
   activity.dataset.periodKey = key;
   if (previewAnchor && activity.contains(previewAnchor)) hideCalendarPreview();
-  activity.innerHTML = calendarMarkup(records, start, end, calendarRange, dayKey, defaultHour);
+  activity.innerHTML = calendarMarkup(records, start, end, calendarRange, dayKey, { defaultHour, compact, selectedDate });
   const next = activity.querySelector("[data-calendar-scroll]");
   next.scrollTop = previous?.top ?? Number(next.dataset.startScroll || 0);
   next.scrollLeft = previous?.left ?? 0;
@@ -953,6 +936,14 @@ document.addEventListener("click", event => {
       openRecord(record);
     }
   }
+  const compactDate = event.target.closest("[data-calendar-select]");
+  if (compactDate && compactDate.dataset.calendarSelect !== dateKey(viewDate)) {
+    const selected = compactDate.dataset.calendarSelect;
+    viewDate = new Date(`${selected}T00:00:00`);
+    renderTimeline();
+    $(`[data-calendar-select="${selected}"]`)?.focus({ preventScroll: true });
+    return;
+  }
   const day = event.target.closest("[data-calendar-day]");
   if (day && range !== "day") {
     viewDate = new Date(`${day.dataset.calendarDay}T00:00:00`);
@@ -961,9 +952,7 @@ document.addEventListener("click", event => {
   }
 });
 addEventListener("hashchange", route);
-addEventListener("storage", event => {
-  if (session && (event.key === null || legacyStorageKeys.includes(event.key))) refreshImportBanner();
-});
+mobileLayout.addEventListener("change", () => { if (session) render(); });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) saveDraftBeforeLeaving();
   else if (session) {
@@ -1031,28 +1020,6 @@ $("#logout").addEventListener("click", async () => {
   } finally {
     button.disabled = false;
   }
-});
-
-$("#import-data").addEventListener("click", () => {
-  const legacy = browserData();
-  if (!legacy || !session) return;
-  confirmAction("Import browser data?", `Move the saved sessions and notes from this browser into ${session.username}?`,
-    "Import data", async () => {
-      if (!await flushDraft()) return;
-      await runForAccount(async context => {
-        const packet = await request("/api/import", legacy.data, context.username);
-        if (session !== context) return;
-        try {
-          if (localStorage.getItem(legacy.key) === legacy.raw) localStorage.removeItem(legacy.key);
-        } catch {
-          // The server has committed the import even if this browser cannot clear its old copy.
-        }
-        applyPacket(packet);
-        refreshImportBanner();
-        announce(packet.message);
-        accountChannel?.postMessage("state");
-      });
-    });
 });
 
 checkSession();

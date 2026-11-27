@@ -1,0 +1,23 @@
+name: pomo-grid
+services:
+  app:
+    build: .
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    user: "${POMO_UID:-1000}:${POMO_GID:-1000}"
+    environment:
+      PORT: "${POMO_PORT:-4173}"
+      POMO_ORIGIN: "${POMO_ORIGIN:-}"
+    volumes:
+      - type: bind
+        source: ./.data
+        target: /data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "--run", "healthcheck"]
+      interval: 5s
+      timeout: 4s
+      retries: 6
+      start_period: 5s

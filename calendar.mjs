@@ -1,4 +1,4 @@
-import { MINUTE, addDays } from "./model.mjs";
+import { MINUTE, addDays, dayStart } from "./model.mjs";
 
 const HOUR_HEIGHT = 64;
 const DAY_MINUTES = 24 * 60;
@@ -50,7 +50,7 @@ function minutesOf(time) {
   return date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
 }
 
-function dayEvents(records, day) {
+function dayEvents(records, day, minimumPixels = 24) {
   const next = +addDays(day, 1);
   return records.filter(record => record.start < next && record.end > day).map(record => {
     const from = Math.max(+day, record.start);
@@ -62,7 +62,7 @@ function dayEvents(records, day) {
       from,
       to,
       first,
-      last: Math.min(DAY_MINUTES, Math.max(last, first + 24 * 60 / HOUR_HEIGHT)),
+      last: Math.min(DAY_MINUTES, Math.max(last, first + minimumPixels * 60 / HOUR_HEIGHT)),
     };
   }).sort((a, b) => a.first - b.first || b.last - a.last || a.from - b.from);
 }
@@ -99,9 +99,10 @@ function eventButton(event, className, placement = "") {
   </button>`;
 }
 
-function timeGrid(records, start, end, today, defaultHour) {
+function timeGrid(records, start, end, today, defaultHour, compact) {
   const columns = [];
-  for (let day = start; day < end; day = addDays(day, 1)) columns.push({ day, events: dayEvents(records, day) });
+  const minimumPixels = compact ? 42 : 24;
+  for (let day = start; day < end; day = addDays(day, 1)) columns.push({ day, events: dayEvents(records, day, minimumPixels) });
   const hours = Array.from({ length: 24 }, (_, hour) => `<span style="--hour:${hour}">${pad(hour)}:00</span>`).join("");
   const dates = columns.map(({ day }) => {
     const key = dateKey(day);
@@ -126,10 +127,17 @@ function timeGrid(records, start, end, today, defaultHour) {
   </div>`;
 }
 
+function monthBounds(start, end) {
+  return [addDays(start, -((start.getDay() + 6) % 7)), addDays(end, (7 - (end.getDay() + 6) % 7) % 7)];
+}
+
+function weekdayLabels(first) {
+  return Array.from({ length: 7 }, (_, offset) => `<span>${weekDay.format(addDays(first, offset))}</span>`).join("");
+}
+
 function monthGrid(records, start, end, today) {
-  const first = addDays(start, -((start.getDay() + 6) % 7));
-  const last = addDays(end, (7 - (end.getDay() + 6) % 7) % 7);
-  const headers = Array.from({ length: 7 }, (_, offset) => `<span>${weekDay.format(addDays(first, offset))}</span>`).join("");
+  const [first, last] = monthBounds(start, end);
+  const headers = weekdayLabels(first);
   const cells = [];
   for (let day = first; day < last; day = addDays(day, 1)) {
     const key = dateKey(day);
@@ -144,6 +152,32 @@ function monthGrid(records, start, end, today) {
   </div>`;
 }
 
-export function calendarMarkup(records, start, end, range, today, defaultHour) {
-  return range === "month" ? monthGrid(records, start, end, today) : timeGrid(records, start, end, today, defaultHour);
+function compactDates(records, start, end, selected, today, range) {
+  const [first, last] = range === "month" ? monthBounds(start, end) : [start, end];
+  const dates = [];
+  for (let day = first; day < last; day = addDays(day, 1)) {
+    if (day < start || day >= end) {
+      dates.push('<span aria-hidden="true"></span>');
+      continue;
+    }
+    const key = dateKey(day);
+    const next = +addDays(day, 1);
+    const hasSessions = records.some(record => record.start < next && record.end > day);
+    const label = `${dayLabel.format(day)}${hasSessions ? ", sessions logged" : ""}`;
+    dates.push(`<button class="compact-date${key === today ? " is-today" : ""}${hasSessions ? " has-sessions" : ""}"
+      type="button" data-calendar-select="${key}" aria-label="${label}" aria-pressed="${key === selected}"><span>${day.getDate()}</span></button>`);
+  }
+  return `<div class="compact-calendar" role="group" aria-label="Days in this ${range}">
+    <div class="compact-weekdays" aria-hidden="true">${weekdayLabels(first)}</div>
+    <div class="compact-dates">${dates.join("")}</div>
+  </div>`;
+}
+
+export function calendarMarkup(records, start, end, range, today, { defaultHour, compact = false, selectedDate = start } = {}) {
+  if (compact && range !== "day") {
+    const day = selectedDate >= start && selectedDate < end ? dayStart(selectedDate) : start;
+    return compactDates(records, start, end, dateKey(day), today, range) +
+      timeGrid(records, day, addDays(day, 1), today, defaultHour, true);
+  }
+  return range === "month" ? monthGrid(records, start, end, today) : timeGrid(records, start, end, today, defaultHour, compact);
 }
