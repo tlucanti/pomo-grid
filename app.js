@@ -6,6 +6,11 @@ import {
 import { calendarMarkup, clockText, clockTime, parseClock, timeOnDate, dateKey, pad, safe, shortDate, timeRange } from "./calendar.mjs";
 import MarkdownIt from "./vendor/markdown-it.mjs";
 
+function randomId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 const icons = {
   logo: '<circle cx="12" cy="12" r="7.5"/><path d="M12 7.9v4.5l2.9 1.7M9.5 2.5h5"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 8v3l2 1m4.2-7.2L20 5"/>',
@@ -43,7 +48,7 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
 };
 const mobileLayout = matchMedia("(max-width: 640px)");
 const accountChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("pomo-grid-account") : null;
-const noteWriter = crypto.randomUUID();
+const noteWriter = randomId();
 const noTask = "No task";
 const recordType = { complete: "Pomodoro", partial: "Ended early", manual: "Manual session" };
 const headlineDate = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" });
@@ -668,7 +673,7 @@ function openRecord(record = null) {
   const dialog = $("#record-dialog");
   const { task, date, start, end, note } = $("#record-form").elements;
   currentRecord = record;
-  recordFormId = record?.id ?? crypto.randomUUID();
+  recordFormId = record?.id ?? randomId();
   const recent = Math.floor(Date.now() / MINUTE) * MINUTE;
   const reference = dateKey(viewDate) < dayKey && view === "timeline" ? new Date(viewDate).setHours(12, 0, 0, 0) : recent;
   const from = record?.start ?? reference - state.settings.focus * MINUTE;

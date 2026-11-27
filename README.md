@@ -26,6 +26,18 @@ The container uses the checkout’s `.data/pomo.sqlite`, the same default databa
 
 When running directly with Node.js, use `PORT` for a different local port or `POMO_DB` for a different database path.
 
+### Access the VPS by IP over HTTP
+
+Set these values in the checkout’s `.env`, using the VPS’s public IP address.
+
+```dotenv
+POMO_PORT=4173
+POMO_ORIGIN=http://203.0.113.10:4173
+POMO_TLS_DIR=
+```
+
+Run `./deploy.sh`. Allow inbound TCP port `4173` in your VPS firewall and open the URL in `POMO_ORIGIN`. HTTP sends passwords and session cookies unencrypted. Restrict the firewall rule to your own IP if the app is just for you, and use a unique password.
+
 ### Serve HTTPS directly
 
 Place your TLS certificate and chain in `.data/tls/fullchain.pem` and its private key in `.data/tls/privkey.pem`. The certificate needs to cover the public IP or hostname and be trusted by the devices you use. Keep both files readable by the account running the deployment and keep the key private.

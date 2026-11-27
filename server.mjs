@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
+import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -14,14 +15,17 @@ const root = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be between 1 and 65535.");
 const publicOrigin = process.env.POMO_ORIGIN ? new URL(process.env.POMO_ORIGIN) : null;
-if (publicOrigin && publicOrigin.protocol !== "https:") throw new Error("POMO_ORIGIN must use HTTPS.");
+const directHttp = publicOrigin?.protocol === "http:";
+const useSecureCookie = publicOrigin?.protocol === "https:";
+if (publicOrigin && !useSecureCookie && !(directHttp && isIP(publicOrigin.hostname.replace(/^\[(.*)\]$/, "$1")))) {
+  throw new Error("POMO_ORIGIN must be an HTTPS URL or an HTTP URL with an IP address.");
+}
 const tlsDirectory = process.env.POMO_TLS_DIR;
-if (tlsDirectory && !publicOrigin) throw new Error("POMO_ORIGIN is required when POMO_TLS_DIR is set.");
+if (tlsDirectory && !useSecureCookie) throw new Error("POMO_ORIGIN must use HTTPS when POMO_TLS_DIR is set.");
 const tlsOptions = tlsDirectory ? {
   cert: await readFile(resolve(tlsDirectory, "fullchain.pem")),
   key: await readFile(resolve(tlsDirectory, "privkey.pem")),
 } : null;
-const useSecureCookie = Boolean(publicOrigin);
 const cookieName = useSecureCookie ? "__Host-pomo-session" : "pomo_session";
 const sessionSeconds = 30 * 24 * 60 * 60;
 const allowedHosts = new Set(publicOrigin ? [publicOrigin.host] : [`localhost:${port}`, `127.0.0.1:${port}`]);
@@ -263,7 +267,7 @@ async function handleRequest(request, response) {
 }
 
 const server = tlsOptions ? createHttpsServer(tlsOptions, handleRequest) : createHttpServer(handleRequest);
-server.listen({ port, host: tlsOptions ? undefined : "127.0.0.1" }, () => {
+server.listen({ port, host: tlsOptions || directHttp ? undefined : "127.0.0.1" }, () => {
   console.log(`Pomo Grid is running on ${publicOrigin?.origin ?? `http://localhost:${port}`}`);
 });
 
