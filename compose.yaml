@@ -9,6 +9,7 @@ services:
     environment:
       PORT: "${POMO_PORT:-4173}"
       POMO_ORIGIN: "${POMO_ORIGIN:-}"
+      POMO_TLS_DIR: "${POMO_TLS_DIR:-}"
     volumes:
       - type: bind
         source: ./.data

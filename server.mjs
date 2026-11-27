@@ -1,7 +1,8 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,12 @@ const port = Number(process.env.PORT ?? 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be between 1 and 65535.");
 const publicOrigin = process.env.POMO_ORIGIN ? new URL(process.env.POMO_ORIGIN) : null;
 if (publicOrigin && publicOrigin.protocol !== "https:") throw new Error("POMO_ORIGIN must use HTTPS.");
+const tlsDirectory = process.env.POMO_TLS_DIR;
+if (tlsDirectory && !publicOrigin) throw new Error("POMO_ORIGIN is required when POMO_TLS_DIR is set.");
+const tlsOptions = tlsDirectory ? {
+  cert: await readFile(resolve(tlsDirectory, "fullchain.pem")),
+  key: await readFile(resolve(tlsDirectory, "privkey.pem")),
+} : null;
 const useSecureCookie = Boolean(publicOrigin);
 const cookieName = useSecureCookie ? "__Host-pomo-session" : "pomo_session";
 const sessionSeconds = 30 * 24 * 60 * 60;
@@ -227,7 +234,7 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-const server = createServer(async (request, response) => {
+async function handleRequest(request, response) {
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Referrer-Policy", "no-referrer");
@@ -253,9 +260,12 @@ const server = createServer(async (request, response) => {
       sendJson(response, error.status ?? 500, { error: error.status ? error.message : "The server couldn’t complete that request." });
     }
   }
-});
+}
 
-server.listen(port, "127.0.0.1", () => console.log(`Pomo Grid is running on ${publicOrigin?.origin ?? `http://localhost:${port}`}`));
+const server = tlsOptions ? createHttpsServer(tlsOptions, handleRequest) : createHttpServer(handleRequest);
+server.listen({ port, host: tlsOptions ? undefined : "127.0.0.1" }, () => {
+  console.log(`Pomo Grid is running on ${publicOrigin?.origin ?? `http://localhost:${port}`}`);
+});
 
 function stop() {
   server.close(() => database.close());

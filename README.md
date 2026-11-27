@@ -20,11 +20,25 @@ On a Linux host with Docker Engine and the Compose plugin, run the deployment sc
 ./deploy.sh
 ```
 
-The script builds the image, starts the app on `127.0.0.1:4173` using host networking, and waits for the health check. Set the deployment port with `POMO_PORT` in an optional `.env` file based on `.env.example`. For HTTPS access, point a reverse proxy on the host at that port, preserve the original Host header, and set `POMO_ORIGIN` to the public HTTPS origin.
+The script builds the image, starts the app on `127.0.0.1:4173` by default using host networking, and waits for the health check. Set the deployment port with `POMO_PORT` in an optional `.env` file based on `.env.example`. If you use an HTTPS reverse proxy, point it at that port, preserve the original Host header, and set `POMO_ORIGIN` to the public HTTPS origin.
 
 The container uses the checkout’s `.data/pomo.sqlite`, the same default database as a direct Node.js run. Stop the direct server before deploying to the same port. Start and rebuild with `./deploy.sh` after updating the checkout. Use `./deploy.sh --check` to validate the Compose configuration, `docker compose logs app` to inspect logs, and `docker compose stop` to stop the app. Back up the database with SQLite’s backup tools or copy the `.data` directory while the server is stopped.
 
 When running directly with Node.js, use `PORT` for a different local port or `POMO_DB` for a different database path.
+
+### Serve HTTPS directly
+
+Place your TLS certificate and chain in `.data/tls/fullchain.pem` and its private key in `.data/tls/privkey.pem`. The certificate needs to cover the public IP or hostname and be trusted by the devices you use. Keep both files readable by the account running the deployment and keep the key private.
+
+Set these values in the VPS checkout’s `.env`, using your actual public IP.
+
+```dotenv
+POMO_PORT=4173
+POMO_ORIGIN=https://203.0.113.10:4173
+POMO_TLS_DIR=/data/tls
+```
+
+Run `./deploy.sh` and allow inbound TCP `4173` in your VPS firewall. Open the URL you set in `POMO_ORIGIN`. After replacing the certificate files, run `docker compose restart app` to load them.
 
 ## Timer and notes
 
