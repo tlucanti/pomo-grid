@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.js"></script>
 </head>
-<body data-view="focus">
+<body>
   <div class="shell">
     <aside class="sidebar">
       <a href="#focus" class="brand" aria-label="Pomo Grid home">
@@ -21,16 +21,11 @@
         <a href="#focus" data-page="focus" aria-current="page"><span data-icon="timer"></span><span>Focus timer</span></a>
         <a href="#timeline" data-page="timeline"><span data-icon="chart"></span><span>Timeline</span></a>
       </nav>
-      <button class="goal" type="button" data-edit-goal aria-label="Edit daily goal" aria-describedby="goal-current">
-        <span class="goal-heading"><span data-icon="target"></span><span>Daily goal</span></span>
-        <span id="goal-progress" class="goal-track" aria-hidden="true"><span></span></span>
-        <span class="goal-footer"><span id="goal-current">0 / 100 min</span><span id="goal-percent">0%</span></span>
-      </button>
     </aside>
     <main>
       <section id="focus-page" class="page" aria-labelledby="focus-heading">
         <header class="page-heading">
-          <h1 id="focus-heading">Focus grid</h1>
+          <h1 id="focus-heading">Focus</h1>
           <div class="date-pill"><span data-icon="calendar"></span><time id="today-date"></time></div>
         </header>
 
@@ -56,9 +51,8 @@
                 </div>
               </div>
               <div class="timer-controls">
-                <button class="button icon-button" type="button" id="reset-timer" aria-label="Reset timer" title="Reset timer"><span data-icon="reset"></span></button>
                 <button class="button primary start-button" type="button" id="start-timer"><span data-icon="play"></span><span>Start focus</span></button>
-                <button class="button icon-button" type="button" id="end-timer" aria-label="End session" title="End session" disabled><span data-icon="stop"></span></button>
+                <button class="button icon-button" type="button" id="pause-timer" aria-label="Pause timer" title="Pause timer" hidden><span data-icon="pause"></span></button>
               </div>
               <button class="task-button" type="button" id="choose-task"><span data-icon="tag"></span><span id="task-text">Set a focus task</span></button>
             </section>
@@ -94,12 +88,11 @@
             </section>
           </div>
         </div>
-        <div class="shortcuts" aria-label="Keyboard shortcuts"><span data-icon="keyboard"></span><span><kbd>Space</kbd> Start / pause</span><span><kbd>R</kbd> Reset</span></div>
       </section>
 
       <section id="timeline-page" class="page" aria-labelledby="timeline-heading" hidden>
         <header class="page-heading">
-          <div><h1 id="timeline-heading">Focus timeline</h1><p>Hover over a session to preview its notes, or open it to edit.</p></div>
+          <div><h1 id="timeline-heading">Timeline</h1><p>Hover over a session to preview its notes, or open it to edit.</p></div>
           <button class="button primary" type="button" data-add-record><span data-icon="plus"></span>Add session</button>
         </header>
         <section class="panel timeline-tools" aria-label="Timeline filters">
@@ -169,11 +162,18 @@
   <dialog id="record-dialog" aria-labelledby="record-title">
     <form id="record-form" class="dialog-form">
       <div class="dialog-heading"><h2 id="record-title">Add session</h2><button class="button icon-button small" type="button" data-close aria-label="Close"><span data-icon="close"></span></button></div>
-      <p id="record-summary" class="muted" hidden></p>
+      <div class="record-meta" id="record-meta" hidden>
+        <p id="record-date-label"></p>
+        <p id="record-summary" class="muted"></p>
+      </div>
       <label class="field">Task name <span class="optional">Optional</span><input type="text" name="task" maxlength="80" list="task-suggestions"></label>
-      <div class="form-grid">
-        <label class="field">Started<input type="datetime-local" name="start" required></label>
-        <label class="field">Ended<input type="datetime-local" name="end" required></label>
+      <label class="field" id="record-date-field">Session date<input type="date" name="date" required></label>
+      <div class="session-time-fields">
+        <div class="form-grid">
+          <label class="field">Start time<input class="clock-input" type="text" name="start" inputmode="numeric" placeholder="09:00" maxlength="5" autocomplete="off" aria-describedby="record-time-hint" required></label>
+          <label class="field">End time<input class="clock-input" type="text" name="end" inputmode="numeric" placeholder="09:25" maxlength="5" autocomplete="off" aria-describedby="record-time-hint" required></label>
+        </div>
+        <p id="record-time-hint" class="muted">Use 24-hour time. Enter 09:30 or 0930.</p>
       </div>
       <label class="field">Notes <span class="optional">Markdown</span><textarea name="note" maxlength="8000" rows="3" placeholder="What did you work on?"></textarea></label>
       <details id="record-note-details" hidden><summary>Note preview</summary><div class="record-note-preview markdown" id="record-note-preview"></div></details>
@@ -184,9 +184,9 @@
 
   <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
     <div class="dialog-form">
-      <div class="dialog-heading"><h2 id="confirm-title">End session?</h2><button class="button icon-button small" type="button" data-close aria-label="Close"><span data-icon="close"></span></button></div>
-      <p id="confirm-text" class="muted"></p>
-      <div class="dialog-actions"><button class="button" type="button" data-close>Cancel</button><button type="button" class="button danger" id="confirm-discard">Discard</button><button type="button" class="button primary" id="confirm-accept">Save session</button></div>
+      <div class="dialog-heading"><h2 id="confirm-title">Delete this session?</h2><button class="button icon-button small" type="button" data-close aria-label="Close"><span data-icon="close"></span></button></div>
+      <p id="confirm-text" class="muted">It will be removed from your timeline and focus totals.</p>
+      <div class="dialog-actions"><button class="button" type="button" data-close>Cancel</button><button class="button danger" type="button" id="confirm-accept">Delete session</button></div>
     </div>
   </dialog>
 

@@ -1,10 +1,10 @@
 import {
-  MINUTE, SHORT_BREAKS_PER_CYCLE, DURATION_LIMITS, PHASES,
-  freshTimer, initialState, restoreState, remaining, updateSettings, startTimer,
-  pauseTimer, saveTimerRecord, clearDraft, leaveBreak, finishFocus, overtimeElapsed, settleTimer, dayStart, addDays,
+  MINUTE, ROUNDS_PER_CYCLE, DURATION_LIMITS, PHASES,
+  initialState, restoreState, remaining, updateSettings, startTimer,
+  pauseTimer, finishBreak, finishFocus, overtimeElapsed, settleTimer, dayStart, addDays,
   periodFor, durationOf, recordsIn,
 } from "./model.mjs";
-import { calendarMarkup, dateKey, pad, safe, shortDate, timeRange } from "./calendar.mjs";
+import { calendarMarkup, clockText, clockTime, parseClock, timeOnDate, dateKey, pad, safe, shortDate, timeRange } from "./calendar.mjs";
 import MarkdownIt from "./vendor/markdown-it.mjs";
 
 const icons = {
@@ -12,7 +12,6 @@ const icons = {
   timer: '<circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 8v3l2 1m4.2-7.2L20 5"/>',
   chart: '<path d="M4 4v16h16M8 15v-3m5 3V8m5 7V5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m9 3-.5 2.1-1.8 1-2-.6-1.8 3.1 1.5 1.5v2.8L3 14.5l1.8 3.1 2-.6 1.8 1 .5 2.1h3.7l.5-2.1 1.8-1 2 .6 1.8-3.1-1.5-1.6v-2.8l1.5-1.5-1.8-3.1-2 .6-1.8-1-.5-2.1Z" transform="translate(1 0)"/>',
-  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
   calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h1m4 0h1"/>',
   activity: '<path d="M2 12h4l3-6 4 12 3-6h6"/>',
   play: '<path d="M8 5.5v13l10-6.5Z" fill="currentColor" stroke="none"/>',
@@ -20,13 +19,9 @@ const icons = {
   "sound-on": '<path d="M4 10v4h4l5 4V6l-5 4H4Zm12-1a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
   "sound-off": '<path d="M4 10v4h4l5 4V6l-5 4H4Zm12 0 4 4m0-4-4 4"/>',
   pause: '<path d="M9 6v12m6-12v12" stroke-width="2.75"/>',
-  reset: '<path d="M4 11a8 8 0 1 1 2 6.5M4 5v6h6"/>',
-  stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
-  skip: '<path d="M5 5.5v13l10-6.5ZM19 6v12"/>',
   tag: '<path d="m3.5 12 8.7 8.4 8.3-8.3-8.7-8.4H3.5v8.3Z"/><circle cx="8" cy="8" r=".8"/>',
   note: '<path d="M7 3.5h7l4 4V20H6V3.5Zm7 0v4.2h4M9 12h6m-6 3.5h6"/>',
   history: '<path d="M3.5 11.5a8.5 8.5 0 1 1 2.1 6.1M3.5 5.4v6.1h6m2.5-4v4.7l3 2"/>',
-  keyboard: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01m3.3 0h.01m3.4 0h.01m3.3 0h.01M7 14h.01m3.1 0h7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   left: '<path d="m14.5 6-6 6 6 6"/>',
   right: '<path d="m9.5 6 6 6-6 6"/>',
@@ -49,10 +44,7 @@ const noTask = "No task";
 const recordType = { complete: "Pomodoro", partial: "Ended early", manual: "Manual session" };
 const headlineDate = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" });
 const monthDate = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
-const localInput = time => {
-  const date = new Date(time);
-  return `${dateKey(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
+const recordDateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
 let state = initialState();
 let memoryOnly = false;
@@ -62,7 +54,6 @@ let viewDate = dayStart(Date.now());
 let dayKey = dateKey(viewDate);
 let taskFilter = "";
 let currentRecord = null;
-let confirmation;
 let audio;
 let toastTimeout;
 let checkingDeadline = false;
@@ -143,7 +134,7 @@ async function update(mutate = () => {}, { draft } = {}) {
     const saved = persist(next);
     if (!draft || transition || state.draft.id !== draft.id) render();
     if (!saved) announce("Browser storage is unavailable. Changes will be lost when you reload.");
-    else if (message || transition) announce(transition?.message || message);
+    else if (message || transition) announce(message || transition.message);
     if (transition?.sound && state.settings.sound) chime();
   };
   if (navigator.locks) await navigator.locks.request(storageKey, apply);
@@ -166,6 +157,12 @@ function countdownText(ms) {
   return timerText(Math.ceil(ms / 1000));
 }
 
+function roundLabel() {
+  const { round, timer } = state;
+  const label = `Round ${round} of ${ROUNDS_PER_CYCLE}`;
+  return timer.phase === "focus" ? label : `Next · ${label}`;
+}
+
 function renderOvertime(now) {
   const { timer } = state;
   const elapsed = overtimeElapsed(timer, now);
@@ -177,7 +174,7 @@ function renderOvertime(now) {
   const value = `+${timerText(Math.floor(elapsed / 1000))}`;
   const digits = $(focus ? "#overtime-digits" : "#break-overtime-digits");
   if (digits.textContent !== value) digits.textContent = value;
-  const label = focus ? allowOvertime ? "Overtime" : "Time’s up" : "Break complete";
+  const label = focus ? `${roundLabel()} · ${allowOvertime ? "Overtime" : "Time’s up"}` : roundLabel();
   if ($("#timer-round").textContent !== label) $("#timer-round").textContent = label;
   const title = `${focus && !allowOvertime ? "Focus complete" : `${value} · ${PHASES[timer.phase].label} overtime`} · Pomo Grid`;
   if (document.title !== title) document.title = title;
@@ -199,7 +196,7 @@ function summarize(entries) {
 }
 
 function renderTimer() {
-  const { timer, shortBreaks } = state;
+  const { timer } = state;
   const now = Date.now();
   const left = remaining(timer, now);
   const value = countdownText(left);
@@ -218,30 +215,26 @@ function renderTimer() {
     $("#overtime-timer").hidden = true;
     $("#break-overtime").hidden = true;
     document.title = timer.status === "idle" ? "Pomo Grid" : `${value} · ${PHASES[timer.phase].label} · Pomo Grid`;
-    $("#timer-round").textContent = timer.status === "paused" ? "Paused" :
-      timer.phase === "focus" ? `Round ${shortBreaks + 1} of ${SHORT_BREAKS_PER_CYCLE + 1}` : "Next up · Focus";
+    $("#timer-round").textContent = timer.status === "paused" ? `${roundLabel()} · Paused` : roundLabel();
   }
 
   const running = timer.status === "running";
   const active = timer.status !== "idle";
-  const completedFocus = overtime && timer.phase === "focus";
-  const completedBreak = overtime && timer.phase !== "focus";
-  const startLabel = completedFocus ? "Focus complete" : completedBreak ? "Start focus" :
-    running ? "Pause" : active ? "Resume" : PHASES[timer.phase].start;
+  const focus = timer.phase === "focus";
+  const action = active ? (focus ? "Focus complete" : "Break complete") : PHASES[timer.phase].start;
   const primary = $("#start-timer");
-  if (primary.lastElementChild.textContent !== startLabel) {
-    primary.innerHTML = `${icon(completedFocus ? "check" : running ? "pause" : "play")}<span>${startLabel}</span>`;
+  if (primary.lastElementChild.textContent !== action) {
+    primary.innerHTML = `${icon(active ? "check" : "play")}<span>${action}</span>`;
   }
-  primary.title = completedFocus ? "Save the original focus time" : "";
+  primary.title = overtime && focus ? "Save the original focus time" : "";
 
-  const stopLabel = timer.phase === "focus" ? "End session" : "Skip break";
-  const stop = $("#end-timer");
-  stop.disabled = completedBreak || (timer.phase === "focus" && !active);
-  $("#reset-timer").disabled = completedBreak;
-  if (stop.title !== stopLabel) {
-    stop.title = stopLabel;
-    stop.setAttribute("aria-label", stopLabel);
-    stop.innerHTML = icon(timer.phase === "focus" ? "stop" : "skip");
+  const pause = $("#pause-timer");
+  pause.hidden = !running && timer.status !== "paused";
+  const pauseLabel = running ? "Pause timer" : "Resume timer";
+  if (!pause.hidden && pause.title !== pauseLabel) {
+    pause.title = pauseLabel;
+    pause.setAttribute("aria-label", pauseLabel);
+    pause.innerHTML = icon(running ? "pause" : "play");
   }
 
   $("#timer-card").dataset.phase = timer.phase;
@@ -278,13 +271,8 @@ function renderGoal() {
   const percent = Math.min(100, Math.floor(total / (goal * MINUTE) * 100));
   $("#today-date").dateTime = dateKey(today);
   $("#today-date").textContent = headlineDate.format(today);
-  for (const bar of [$("#goal-progress span"), $("#today-goal-progress span")]) {
-    bar.style.width = `${percent}%`;
-  }
-  const goalLabel = `${Math.floor(total / MINUTE)} / ${goal} min`;
-  $("#goal-current").textContent = goalLabel;
-  $("#today-goal-current").textContent = goalLabel;
-  $("#goal-percent").textContent = `${percent}%`;
+  $("#today-goal-progress span").style.width = `${percent}%`;
+  $("#today-goal-current").textContent = `${Math.floor(total / MINUTE)} / ${goal} min`;
   $("#today-minutes").textContent = durationText(total);
   $("#today-sessions").textContent = entries.length;
 }
@@ -460,7 +448,6 @@ function route() {
     window.scrollTo(0, 0);
   }
   view = next;
-  document.body.dataset.view = view;
   $$(".page").forEach(page => { page.hidden = page.id !== `${view}-page`; });
   $$(".navigation a").forEach(link => {
     if (link.dataset.page === view) link.setAttribute("aria-current", "page");
@@ -471,75 +458,40 @@ function route() {
 
 async function completeFocus(includeOvertime) {
   const id = state.timer.id;
-  let saved = false;
+  let finished = false;
   await update((next, now) => {
     if (next.timer.id !== id) return;
-    saved = finishFocus(next, now, { includeOvertime });
-    if (saved) return includeOvertime ? "Focus session saved with overtime." : "Focus session saved.";
+    const previousCount = next.records.length;
+    finished = finishFocus(next, now, { includeOvertime });
+    if (next.records.length > previousCount) {
+      return includeOvertime ? "Focus session saved with overtime." : "Focus session saved.";
+    }
   });
-  if (saved && view === "focus") $("#start-timer").focus();
+  if (finished && view === "focus") $("#start-timer").focus();
 }
 
-function toggleTimer() {
+function activateTimer() {
   const { id, phase, status } = state.timer;
-  if (phase === "focus" && status === "overtime") {
+  if (status !== "idle" && phase === "focus") {
     completeFocus(false);
     return;
   }
-  unlockSound();
+  if (status === "idle") unlockSound();
   update((next, now) => {
     if (next.timer.id !== id || next.timer.phase !== phase) return;
-    if (status === "overtime") {
-      if (next.timer.status !== "overtime") return;
-      leaveBreak(next);
-    } else if (status === "running") {
-      if (next.timer.status === "running") pauseTimer(next.timer, now);
-      return;
-    }
-    startTimer(next, now);
+    if (status === "idle") startTimer(next, now);
+    else finishBreak(next);
   });
 }
 
-function openConfirmation({ title, text, accept, discard, onAccept, onDiscard }) {
-  confirmation = { onAccept, onDiscard };
-  $("#confirm-title").textContent = title;
-  $("#confirm-text").textContent = text;
-  $("#confirm-accept").textContent = accept;
-  $("#confirm-discard").textContent = discard || "";
-  $("#confirm-discard").hidden = !discard;
-  $("#confirm-dialog").showModal();
-}
-
-function stopTimer(action) {
-  const { timer } = state;
-  const focus = timer.phase === "focus";
-  const reset = (next, now, keep) => {
-    if (next.timer.id !== timer.id || next.timer.phase !== timer.phase) return;
-    if (!focus && next.timer.status === "overtime") return;
-    if (!focus && action === "end") {
-      leaveBreak(next);
-      return;
-    }
-    if (keep && finishFocus(next, now)) return "Focus session saved.";
-    if (next.timer.status === "running") pauseTimer(next.timer, now);
-    const logged = keep && saveTimerRecord(next, "partial");
-    if (focus && timer.status !== "idle") clearDraft(next);
-    next.timer = freshTimer(timer.phase, next.settings);
-    return logged ? "Focus session saved." : undefined;
-  };
-  if (!focus && timer.status === "overtime") return;
-  if (timer.status === "idle" || (!focus && action === "end")) {
-    update((next, now) => reset(next, now, false));
-    return;
-  }
-
-  openConfirmation({
-    title: action === "reset" ? "Reset timer?" : "End focus session?",
-    text: focus ? "Save the focus time and notes you’ve logged so far, or discard this session." : "This will restart the current break.",
-    accept: focus ? "Save session" : "Reset break",
-    discard: focus ? "Discard" : null,
-    onAccept: () => update((next, now) => reset(next, now, focus)),
-    onDiscard: () => update((next, now) => reset(next, now, false)),
+function pauseOrResumeTimer() {
+  const { id, status } = state.timer;
+  if (status !== "running" && status !== "paused") return;
+  if (status === "paused") unlockSound();
+  update((next, now) => {
+    if (next.timer.id !== id || next.timer.status !== status) return;
+    if (status === "running") pauseTimer(next.timer, now);
+    else startTimer(next, now);
   });
 }
 
@@ -548,41 +500,80 @@ function renderRecordNote(value) {
   renderMarkdown($("#record-note-preview"), value, "");
 }
 
+function updateRecordTimeHint() {
+  const { start, end } = $("#record-form").elements;
+  const from = parseClock(start.value);
+  const to = parseClock(end.value);
+  const nextDay = !currentRecord && from !== null && to !== null && to < from;
+  $("#record-time-hint").textContent = nextDay ? "End time is on the next day." : "Use 24-hour time. Enter 09:30 or 0930.";
+}
+
 function openRecord(record = null) {
   const dialog = $("#record-dialog");
-  const form = $("#record-form");
-  const { task, start, end, note } = form.elements;
+  const { task, date, start, end, note } = $("#record-form").elements;
   currentRecord = record;
   const recent = Math.floor(Date.now() / MINUTE) * MINUTE;
   const reference = dateKey(viewDate) < dayKey && view === "timeline" ? new Date(viewDate).setHours(12, 0, 0, 0) : recent;
+  const from = record?.start ?? reference - state.settings.focus * MINUTE;
+  const to = record?.end ?? reference;
   task.value = record?.task || "";
-  start.value = localInput(record?.start ?? reference - state.settings.focus * MINUTE);
-  end.value = localInput(record?.end ?? reference);
+  date.disabled = Boolean(record);
+  $("#record-date-field").hidden = Boolean(record);
+  date.max = dayKey;
+  date.value = dateKey(new Date(from));
+  start.value = clockTime(from);
+  end.value = clockTime(to);
+  updateRecordTimeHint();
   note.value = record?.note || "";
   $("#record-note-details").open = Boolean(record?.note?.trim());
   renderRecordNote(note.value);
   $("#record-title").textContent = record ? "Edit session" : "Add session";
   $("#delete-record").hidden = !record;
   $("#record-error").hidden = true;
-  const summary = $("#record-summary");
-  summary.hidden = !record;
-  if (record) summary.textContent = `${recordType[record.kind]} · ${durationText(durationOf(record.segments))} of active focus · ${record.segments.length} focus ${record.segments.length === 1 ? "block" : "blocks"}`;
+  $("#record-meta").hidden = !record;
+  if (record) {
+    $("#record-date-label").textContent = recordDateFormat.formatRange(from, to);
+    $("#record-summary").textContent = `${recordType[record.kind]} · ${durationText(durationOf(record.segments))} of active focus · ${record.segments.length} focus ${record.segments.length === 1 ? "block" : "blocks"}`;
+  }
   dialog.showModal();
+}
+
+function recordTime(timestamp, clock) {
+  // Minute-only edits to other fields should keep the original timestamp's seconds and offset.
+  return parseClock(clockTime(timestamp)) === clock ? timestamp : timeOnDate(timestamp, clock);
 }
 
 function saveRecord(event) {
   event.preventDefault();
-  const { task, start, end, note } = event.currentTarget.elements;
+  const { task, date, start, end, note } = event.currentTarget.elements;
   const original = currentRecord;
-  const unchanged = original && start.value === localInput(original.start) && end.value === localInput(original.end);
-  const from = unchanged ? original.start : new Date(start.value).getTime();
-  const to = unchanged ? original.end : new Date(end.value).getTime();
+  const startClock = parseClock(start.value);
+  const endClock = parseClock(end.value);
   const error = $("#record-error");
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to > Date.now()) {
-    error.textContent = to > Date.now() ? "A session can’t end in the future." : "The end time must be after the start time.";
+  if (startClock === null || endClock === null) {
+    error.textContent = "Use a 24-hour time between 00:00 and 23:59.";
     error.hidden = false;
+    (startClock === null ? start : end).focus();
     return;
   }
+
+  const day = new Date(`${date.value}T00:00:00`);
+  const endDay = endClock < startClock ? addDays(day, 1) : day;
+  const from = original ? recordTime(original.start, startClock) : timeOnDate(day, startClock);
+  const to = original ? recordTime(original.end, endClock) : timeOnDate(endDay, endClock);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) {
+    error.textContent = "Choose a valid local time for the session date.";
+  } else if (to <= from) {
+    error.textContent = "The end time must be after the start time.";
+  } else if (to > Date.now()) {
+    error.textContent = "A session can’t end in the future.";
+  } else {
+    error.textContent = "";
+  }
+  error.hidden = !error.textContent;
+  if (!error.hidden) return;
+
+  const unchanged = original && from === original.start && to === original.end;
   const record = {
     id: original?.id || crypto.randomUUID(),
     kind: original?.kind || "manual",
@@ -615,12 +606,6 @@ function movePeriod(delta) {
   renderTimeline();
 }
 
-function finishConfirmation(action) {
-  const handler = confirmation?.[action];
-  $("#confirm-dialog").close();
-  handler?.();
-}
-
 function openSettingsDialog(dialog) {
   for (const input of dialog.querySelectorAll("input[name]")) input.value = state.settings[input.name];
   dialog.showModal();
@@ -647,10 +632,9 @@ $$("[data-icon]").forEach(element => {
 });
 state = read();
 
-$("#start-timer").addEventListener("click", toggleTimer);
+$("#start-timer").addEventListener("click", activateTimer);
+$("#pause-timer").addEventListener("click", pauseOrResumeTimer);
 $("#overtime-timer").addEventListener("click", () => completeFocus(true));
-$("#reset-timer").addEventListener("click", () => stopTimer("reset"));
-$("#end-timer").addEventListener("click", () => stopTimer("end"));
 $("#edit-durations").addEventListener("click", () => openSettingsDialog($("#duration-dialog")));
 $("#toggle-sound").addEventListener("click", () => {
   const enabled = !state.settings.sound;
@@ -658,9 +642,7 @@ $("#toggle-sound").addEventListener("click", () => {
   update((next, now) => { updateSettings(next, { sound: enabled }, now); });
 });
 
-for (const button of $$("[data-edit-goal]")) {
-  button.addEventListener("click", () => openSettingsDialog($("#goal-dialog")));
-}
+$("[data-edit-goal]").addEventListener("click", () => openSettingsDialog($("#goal-dialog")));
 $("#open-daily-timeline").addEventListener("click", () => {
   viewDate = dayStart(Date.now());
   range = "day";
@@ -694,23 +676,27 @@ $("#task-form").addEventListener("submit", event => {
 
 $("#record-form").addEventListener("submit", saveRecord);
 $("#record-form").elements.note.addEventListener("input", event => renderRecordNote(event.currentTarget.value));
-$("#delete-record").addEventListener("click", () => {
+for (const input of $$("#record-form .clock-input")) {
+  input.addEventListener("focus", () => input.select());
+  input.addEventListener("blur", () => {
+    const clock = parseClock(input.value);
+    if (clock !== null) input.value = clockText(clock);
+  });
+  input.addEventListener("input", () => {
+    $("#record-error").hidden = true;
+    updateRecordTimeHint();
+  });
+}
+$("#delete-record").addEventListener("click", () => $("#confirm-dialog").showModal());
+$("#confirm-accept").addEventListener("click", () => {
   const id = currentRecord.id;
-  openConfirmation({
-    title: "Delete this session?",
-    text: "It will be removed from your timeline and focus totals.",
-    accept: "Delete session",
-    onAccept: () => {
-      $("#record-dialog").close();
-      update(next => {
-        next.records = next.records.filter(record => record.id !== id);
-        return "Session deleted.";
-      });
-    },
+  $("#confirm-dialog").close();
+  $("#record-dialog").close();
+  update(next => {
+    next.records = next.records.filter(record => record.id !== id);
+    return "Session deleted.";
   });
 });
-$("#confirm-accept").addEventListener("click", () => finishConfirmation("onAccept"));
-$("#confirm-discard").addEventListener("click", () => finishConfirmation("onDiscard"));
 $$("[data-close]").forEach(button => button.addEventListener("click", () => button.closest("dialog").close()));
 $$("[data-add-record]").forEach(button => button.addEventListener("click", () => openRecord()));
 
@@ -810,17 +796,6 @@ document.addEventListener("click", event => {
     renderTimeline();
   }
 });
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && previewAnchor) hideCalendarPreview();
-  if (view !== "focus" || event.repeat || event.metaKey || event.ctrlKey || event.altKey ||
-      $("dialog[open]") || event.target.closest("input, textarea, select, button, a, [contenteditable]")) return;
-  if (event.code === "Space") {
-    event.preventDefault();
-    if (state.timer.phase !== "focus" || state.timer.status !== "overtime") toggleTimer();
-  }
-  if (event.key.toLowerCase() === "r") stopTimer("reset");
-});
-
 addEventListener("hashchange", route);
 addEventListener("storage", event => {
   if (event.key === storageKey || event.key === null) {

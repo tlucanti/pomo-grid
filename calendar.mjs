@@ -4,15 +4,39 @@ const HOUR_HEIGHT = 64;
 const DAY_MINUTES = 24 * 60;
 const weekDay = new Intl.DateTimeFormat("en", { weekday: "short" });
 const dayLabel = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" });
-const timeLabel = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit", hourCycle: "h23" });
 export const shortDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
 export const pad = value => String(value).padStart(2, "0");
 export const dateKey = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 export const safe = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
+export function clockText(minutes) {
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+export function clockTime(timestamp) {
+  return clockText(Math.floor(minutesOf(timestamp)));
+}
+
+export function parseClock(value) {
+  const text = value.trim();
+  const parts = text.match(/^(\d{1,2}):(\d{1,2})$/) || text.match(/^(\d{1,2})(\d{2})$/);
+  if (!parts && !/^\d{1,2}$/.test(text)) return null;
+  const hours = Number(parts ? parts[1] : text);
+  const minutes = parts ? Number(parts[2]) : 0;
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
+}
+
+export function timeOnDate(timestamp, clock) {
+  const date = new Date(timestamp);
+  const hour = Math.floor(clock / 60);
+  const minute = clock % 60;
+  date.setHours(hour, minute, 0, 0);
+  return date.getHours() === hour && date.getMinutes() === minute ? +date : NaN;
+}
+
 export function timeRange(start, end) {
-  const first = timeLabel.format(start);
-  const last = timeLabel.format(end);
+  const first = clockTime(start);
+  const last = clockTime(end);
   if (dateKey(new Date(start)) === dateKey(new Date(end))) return `${first} – ${last}`;
   return `${shortDate.format(start)} ${first} – ${shortDate.format(end)} ${last}`;
 }
@@ -67,7 +91,7 @@ function placeEvents(events) {
 function eventButton(event, className, placement = "") {
   const { record, from, to } = event;
   const color = record.kind === "manual" ? "manual" : record.kind === "partial" ? "partial" : "complete";
-  const times = `${timeLabel.format(from)} – ${timeLabel.format(to)}`;
+  const times = `${clockTime(from)} – ${clockTime(to)}`;
   const note = record.note?.replace(/\s+/g, " ").trim();
   const label = timeRange(record.start, record.end);
   return `<button type="button" class="calendar-event ${className} ${color}" ${placement} data-calendar-event data-record="${safe(record.id)}" aria-label="${safe(label)}">

@@ -1,5 +1,5 @@
 export const MINUTE = 60_000;
-export const SHORT_BREAKS_PER_CYCLE = 3;
+export const ROUNDS_PER_CYCLE = 4;
 export const DURATION_LIMITS = { focus: 180, short: 60, long: 90 };
 
 export const DEFAULT_SETTINGS = {
@@ -25,25 +25,34 @@ export function initialState() {
   return {
     settings: { ...DEFAULT_SETTINGS },
     timer: freshTimer("focus", DEFAULT_SETTINGS),
-    shortBreaks: 0,
+    round: 1,
     task: "",
     draft: { id: 0, text: "" },
     records: [],
   };
 }
 
+function restoreRound(saved) {
+  if (Number.isInteger(saved.round) && saved.round >= 1 && saved.round <= ROUNDS_PER_CYCLE) return saved.round;
+  if (saved.timer.phase === "long") return 1;
+  if (Number.isInteger(saved.shortBreaks)) {
+    // Older states counted short breaks at zero. A break still in progress has not been counted yet.
+    const pendingShortBreak = saved.timer.phase === "short" && saved.timer.status !== "overtime";
+    return Math.min(ROUNDS_PER_CYCLE, Math.max(0, saved.shortBreaks) + (pendingShortBreak ? 2 : 1));
+  }
+  const completed = Number.isInteger(saved.rounds) ? Math.max(0, saved.rounds) : 0;
+  return completed % ROUNDS_PER_CYCLE + 1;
+}
+
 export function restoreState(saved) {
   if (!saved?.settings || !Object.hasOwn(PHASES, saved.timer?.phase) || !Array.isArray(saved.records)) return initialState();
   const settings = Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([key, fallback]) => [key, saved.settings[key] ?? fallback]));
-  // Older records and timers are kept. A short break still on the old timer has yet to be counted.
-  const finishedRounds = Math.max(0, (saved.rounds ?? 0) - (saved.timer.phase === "short" ? 1 : 0));
-  const legacyBreaks = saved.timer.phase === "long" ? SHORT_BREAKS_PER_CYCLE : finishedRounds % (SHORT_BREAKS_PER_CYCLE + 1);
   return {
     settings,
     timer: saved.timer,
     task: saved.task || "",
     records: saved.records,
-    shortBreaks: saved.shortBreaks ?? legacyBreaks,
+    round: restoreRound(saved),
     draft: saved.draft ?? { id: 0, text: "" },
   };
 }
@@ -87,7 +96,7 @@ export function pauseTimer(timer, time) {
   delete timer.deadline;
 }
 
-export function saveTimerRecord(state, kind) {
+function saveTimerRecord(state, kind) {
   const { timer } = state;
   if (timer.phase !== "focus" || !timer.segments.length || state.records.some(record => record.id === timer.id)) return false;
   state.records.push({
@@ -102,14 +111,14 @@ export function saveTimerRecord(state, kind) {
   return true;
 }
 
-export function clearDraft(state) {
+function clearDraft(state) {
   state.draft = { id: state.draft.id + 1, text: "" };
 }
 
-export function leaveBreak(state) {
-  if (state.timer.phase === "focus") return;
-  if (state.timer.phase === "long") state.shortBreaks = 0;
+export function finishBreak(state) {
+  if (state.timer.phase === "focus" || state.timer.status === "idle") return false;
   state.timer = freshTimer("focus", state.settings);
+  return true;
 }
 
 export function overtimeElapsed(timer, now) {
@@ -117,18 +126,21 @@ export function overtimeElapsed(timer, now) {
 }
 
 export function finishFocus(state, now, { includeOvertime = false } = {}) {
-  const { timer, settings } = state;
-  if (timer.phase !== "focus" || timer.status !== "overtime") return false;
+  const { timer, settings, round } = state;
+  if (timer.phase !== "focus" || timer.status === "idle") return false;
+  if (includeOvertime && overtimeElapsed(timer, now) < MINUTE) return false;
+
+  const completed = remaining(timer, now) === 0;
+  if (timer.status === "running") pauseTimer(timer, now);
   if (includeOvertime) {
-    if (overtimeElapsed(timer, now) < MINUTE) return false;
     const last = timer.segments.at(-1);
     if (last?.[1] === timer.overtimeAt) last[1] = now;
     else timer.segments.push([timer.overtimeAt, now]);
   }
-  if (!saveTimerRecord(state, "complete")) return false;
+  saveTimerRecord(state, completed ? "complete" : "partial");
   clearDraft(state);
-  const next = state.shortBreaks >= SHORT_BREAKS_PER_CYCLE ? "long" : "short";
-  state.timer = freshTimer(next, settings);
+  state.round = round % ROUNDS_PER_CYCLE + 1;
+  state.timer = freshTimer(round === ROUNDS_PER_CYCLE ? "long" : "short", settings);
   return true;
 }
 
@@ -140,9 +152,7 @@ export function settleTimer(state, now) {
 
   timer.status = "overtime";
   timer.overtimeAt = expiredAt;
-  if (timer.phase === "short") state.shortBreaks += 1;
-  if (timer.phase === "long") state.shortBreaks = 0;
-  const message = timer.phase === "focus" ? "Focus time is up." : "Break complete. Start focus when you’re ready.";
+  const message = timer.phase === "focus" ? "Focus time is up." : "Break time is up.";
   return { message, sound: settings.sound };
 }
 

@@ -47,16 +47,9 @@ h1, h2, p { margin: 0; }
 .navigation a { display: flex; align-items: center; gap: 12px; padding: 13px 15px; min-height: 48px; border-radius: 10px; color: var(--muted); font-size: .94rem; font-weight: 620; border: 1px solid transparent; }
 .navigation a:hover { background: #1d2029; color: var(--text); }
 .navigation a[aria-current="page"] { color: var(--accent); background: #252c22; border-color: #333e2a; }
-.goal { margin-top: auto; padding: 15px 13px 13px; border: 1px solid var(--line); border-radius: 13px; background: #191c24; text-align: left; }
-.goal:hover { background: #20252e; border-color: #485068; }
-body[data-view="focus"] .goal { display: none; }
-.goal-heading, .goal-footer { display: flex; align-items: center; font-size: .84rem; gap: 8px; }
-.goal-heading { font-weight: 680; }
-.goal-heading svg { width: 16px; height: 16px; color: var(--accent); }
 .goal-track, .breakdown-track { height: 6px; border-radius: 8px; background: #303644; overflow: hidden; }
-.goal-track { display: block; margin: 13px 0 9px; }
 .goal-track span, .breakdown-track span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 220ms ease; }
-.goal-footer { justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+.goal-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
 
 main { min-width: 0; background: radial-gradient(ellipse at 40% 0, #171a23 0, transparent 55%), var(--bg); }
 .page { max-width: 1280px; padding: 45px clamp(24px, 3.5vw, 55px) 28px; margin: 0 auto; }
@@ -87,7 +80,7 @@ main { min-width: 0; background: radial-gradient(ellipse at 40% 0, #171a23 0, tr
   display: block; width: 100%; border: 0; border-top: 1px solid var(--line); margin-top: 16px;
   padding: 12px 0 2px; background: transparent; text-align: left;
 }
-.today-goal .goal-track { margin: 8px 0 0; }
+.today-goal .goal-track { display: block; margin: 8px 0 0; }
 .goal-edit-label { color: var(--accent); font-size: .84rem; font-weight: 660; white-space: nowrap; }
 .today-goal:hover .goal-edit-label { text-decoration: underline; text-underline-offset: 3px; }
 .daily-calendar-card { min-height: 0; display: flex; flex-direction: column; overflow: clip; }
@@ -144,7 +137,9 @@ main { min-width: 0; background: radial-gradient(ellipse at 40% 0, #171a23 0, tr
 button.overtime-timer:hover { background: #3e512e; border-color: #789556; }
 .overtime-readout { border-color: var(--line); background: #252c37; color: var(--phase-color); }
 .overtime-timer strong { font-size: .92rem; font-variant-numeric: tabular-nums; }
-.timer-controls { display: flex; gap: 10px; justify-content: center; align-items: center; }
+.timer-controls { display: grid; grid-template-columns: 43px auto 43px; gap: 10px; align-items: center; }
+.timer-controls .start-button { grid-column: 2; }
+.timer-controls .icon-button { grid-column: 3; }
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #343b4b;
   color: var(--text); border-radius: 10px; background: #242936; min-height: 43px; padding: 0 14px;
@@ -212,10 +207,6 @@ button.overtime-timer:hover { background: #3e512e; border-color: #789556; }
 .empty-state > [data-icon] { color: var(--lavender); background: #28283a; width: 36px; height: 36px; border-radius: 9px; }
 .empty-state p { display: grid; gap: 3px; font-size: .85rem; line-height: 1.35; }
 .empty-state strong { color: #dbe0ea; font-weight: 660; font-size: .9rem; }
-.shortcuts { font-size: .83rem; color: var(--muted); }
-.shortcuts { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 14px; margin: 19px 0 0; }
-.shortcuts svg { width: 17px; height: 17px; }
-kbd { font: inherit; color: #ced3de; font-size: .72rem; border: 1px solid #363c4b; border-radius: 5px; padding: 2px 5px; margin-right: 4px; }
 
 .timeline-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 12px; row-gap: 13px; padding: 13px; margin-bottom: 15px; }
 .period-controls { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; }
@@ -344,6 +335,10 @@ dialog::backdrop { background: #0b0d14b8; backdrop-filter: blur(3px); }
 .dialog-actions { justify-content: flex-end; flex-wrap: wrap; }
 .dialog-actions #delete-record { margin-right: auto; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.record-meta { display: grid; gap: 3px; font-size: .9rem; }
+.record-meta > p:first-child { color: #e3e6ee; }
+.session-time-fields { display: grid; gap: 7px; }
+.field .clock-input { font-size: 1.125rem; font-variant-numeric: tabular-nums; min-height: 45px; }
 .optional { position: absolute; top: 1px; right: 0; font-size: .76rem; color: var(--muted); font-weight: 450; }
 .form-error { color: #ffb4b4; font-size: .87rem; }
 .toast { position: fixed; z-index: 5; right: 20px; bottom: 20px; max-width: calc(100% - 40px); padding: 11px 14px; border: 1px solid #4a5938; border-radius: 9px; color: #e8f5ce; background: #303925; box-shadow: 0 8px 30px #0006; font-size: .9rem; }
@@ -364,7 +359,6 @@ dialog::backdrop { background: #0b0d14b8; backdrop-filter: blur(3px); }
   .navigation { display: flex; gap: 4px; }
   .navigation a { padding: 7px 10px; min-height: 37px; gap: 6px; font-size: .84rem; }
   .navigation a svg { width: 16px; height: 16px; }
-  .goal { display: none; }
   .page { padding-top: 27px; }
   .timer-card { min-height: 434px; }
   .timer-ring { width: min(250px, 100%); }
@@ -380,7 +374,6 @@ dialog::backdrop { background: #0b0d14b8; backdrop-filter: blur(3px); }
   #daily-activity { min-height: 375px; }
   .timer-card { min-height: auto; padding-bottom: 16px; }
   .timer-ring { margin-top: 10px; margin-bottom: 5px; }
-  .shortcuts { display: none; }
   .duration-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-grid { gap: 7px; }
   .stat { padding: 11px 9px; }
@@ -398,7 +391,6 @@ dialog::backdrop { background: #0b0d14b8; backdrop-filter: blur(3px); }
   .navigation a { padding-inline: 6px; font-size: .77rem; white-space: nowrap; }
   .navigation a [data-icon] { display: none; }
   .date-pill { white-space: normal; }
-  .form-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 340px) {
   .brand > span:last-child { display: none; }
