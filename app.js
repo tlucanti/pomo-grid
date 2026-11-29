@@ -33,6 +33,8 @@ const icons = {
   left: '<path d="m14.5 6-6 6 6 6"/>',
   right: '<path d="m9.5 6 6 6-6 6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2-13-4 16"/>',
+  "arrow-up-right": '<path d="M7 17 17 7M7 7h10v10"/>',
 };
 
 const $ = selector => document.querySelector(selector);
