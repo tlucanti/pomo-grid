@@ -1,5 +1,7 @@
 # Pomo Grid
 
+![screenshot](./img/screenshot.png)
+
 A Pomodoro timer with Markdown notes and a focus calendar. Each account has its own session history, drafts, active timer, and preferences.
 
 ## Run locally
