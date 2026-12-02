@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyAction } from "../account-state.mjs";
 import { initialState, restoreState } from "../model.mjs";
-import { matchesTaskDate, nextTaskDate } from "../tasks.mjs";
+import { indexTasks, isInCompletedView, matchesTaskDate, nextTaskDate, taskTree } from "../tasks.mjs";
 
 const now = Date.parse("2026-01-31T12:00:00Z");
 const perform = (state, action, at = now) => applyAction(state, action, at);
@@ -122,6 +122,25 @@ test("smart dates match any day within a scheduled task range", () => {
   assert.equal(matchesTaskDate(item, "upcoming", "2026-01-31"), true);
   assert.equal(matchesTaskDate(item, "overdue", "2026-02-03"), false);
   assert.equal(matchesTaskDate(item, "overdue", "2026-02-04"), true);
+});
+
+test("the Completed view includes nested subtasks without changing their completion status", () => {
+  const state = initialState();
+  saveTask(state, "parent");
+  saveTask(state, "unchecked", { parentId: "parent" });
+  saveTask(state, "nested", { parentId: "unchecked" });
+  saveTask(state, "checked", { parentId: "parent" });
+  saveTask(state, "unrelated");
+  setCompleted(state, "checked", 1);
+  setCompleted(state, "parent", 1);
+  const visible = () => taskTree(indexTasks(state.tasks.items).children).filter(isInCompletedView)
+    .map(({ item, depth }) => [item.id, depth, Boolean(item.completedAt)]);
+
+  assert.deepEqual(visible(), [
+    ["parent", 0, true], ["unchecked", 1, false], ["nested", 2, false], ["checked", 1, true],
+  ]);
+  setCompleted(state, "parent", 2, false);
+  assert.deepEqual(visible(), [["checked", 1, true]]);
 });
 
 test("moving a task between sections also moves its subtasks through the parent", () => {

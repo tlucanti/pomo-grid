@@ -77,6 +77,10 @@ export function indexTasks(items) {
   return { byId, children };
 }
 
+export function isInCompletedView({ item, blocked }) {
+  return Boolean(item.completedAt) || blocked;
+}
+
 export function taskTree(children, roots = children.get("") ?? []) {
   const result = [];
   const stack = roots.map(item => ({ item, root: item, depth: 0, blocked: false })).reverse();

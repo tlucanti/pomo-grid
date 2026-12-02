@@ -1,7 +1,7 @@
 import { dateKey, safe } from "./calendar.mjs";
 import { MINUTE, durationOf } from "./model.mjs";
 import {
-  dateFilters, indexTasks, matchesTaskDate, parseTaskDate, priorities, shiftTaskDate, shiftTaskSchedule, tagKey, taskTree,
+  dateFilters, indexTasks, isInCompletedView, matchesTaskDate, parseTaskDate, priorities, shiftTaskDate, shiftTaskSchedule, tagKey, taskTree,
 } from "./tasks.mjs";
 
 const smartViews = {
@@ -159,7 +159,7 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
 
   function matchesView(entry, view, today) {
     const { item, root, blocked } = entry;
-    if (view.kind === "completed") return Boolean(item.completedAt);
+    if (view.kind === "completed") return isInCompletedView(entry);
     if (view.kind === "filter") {
       const status = view.status === "all" || (view.status === "completed" ? item.completedAt : !item.completedAt && !blocked);
       return status && (view.listId === "*" || view.listId === root.listId) &&
@@ -202,10 +202,10 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
     }
   }
 
-  function taskRow({ item, root, depth }, context) {
+  function taskRow({ item, root, blocked }, context, depth) {
     const { view, today, lists, byId, children, board } = context;
     const completed = Boolean(item.completedAt);
-    const overdue = !completed && matchesTaskDate(item, "overdue", today);
+    const overdue = !completed && !blocked && matchesTaskDate(item, "overdue", today);
     const draggable = board && view.kind === "list" && !item.parentId;
     const list = lists.get(root.listId);
     const parent = byId.get(item.parentId);
@@ -232,7 +232,14 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
   }
 
   function taskRows(entries, context) {
-    return `<ul class="task-rows">${entries.map(entry => taskRow(entry, context)).join("")}</ul>`;
+    const visibleDepths = new Map();
+    const rows = entries.map(entry => {
+      if (context.view.kind !== "completed") return taskRow(entry, context, entry.depth);
+      const depth = (visibleDepths.get(entry.item.parentId) ?? -1) + 1;
+      visibleDepths.set(entry.item.id, depth);
+      return taskRow(entry, context, depth);
+    });
+    return `<ul class="task-rows">${rows.join("")}</ul>`;
   }
 
   function renderGroups(entries, context, sections) {
@@ -333,8 +340,8 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
     for (const entry of taskTree(children)) {
       const { item, root } = entry;
       for (const label of item.tags) tags.set(tagKey(label), label);
-      if (item.completedAt) bump("completed");
-      else if (!entry.blocked) {
+      if (isInCompletedView(entry)) bump("completed");
+      else {
         bump("all");
         bump(root.listId ? `list:${root.listId}` : "inbox");
         for (const kind of ["today", "tomorrow", "upcoming"]) if (matchesView(entry, { kind }, today)) bump(kind);
