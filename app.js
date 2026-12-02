@@ -62,6 +62,39 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
   const source = token.attrGet("src");
   return /^data:/i.test(source) ? label : `<a href="${safe(source)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 };
+markdown.core.ruler.before("inline", "task_checklist", state => {
+  if (!state.env.taskChecklist) return;
+
+  let offset = 0;
+  const lines = state.src.split("\n").map(line => {
+    const text = line.trimEnd();
+    const source = { end: offset + text.length, text };
+    offset += line.length + 1;
+    return source;
+  });
+  state.tokens = state.tokens.flatMap((token, index, tokens) => {
+    const item = tokens[index - 2];
+    if (token.type !== "inline" || tokens[index - 1]?.type !== "paragraph_open" || item?.type !== "list_item_open") return [token];
+    const marker = /^\[([ xX])\](?:[ \t]+|(?=\n|$))/.exec(token.content);
+    if (!marker) return [token];
+
+    // The inline token omits list markers, indentation, and blockquote prefixes.
+    const line = lines[token.map[0]];
+    const firstLine = token.content.split("\n", 1)[0].trimEnd();
+    if (!line.text.endsWith(firstLine)) return [token];
+    const checkbox = new state.Token("task_checkbox", "", 0);
+    checkbox.meta = { offset: line.end - firstLine.length + 1, checked: marker[1] !== " " };
+    item.attrJoin("class", "task-checklist-item");
+    item.attrSet("role", "listitem");
+    token.content = token.content.slice(marker[0].length);
+    return [checkbox, token];
+  });
+});
+markdown.renderer.rules.task_checkbox = (tokens, index, options, env, renderer) => {
+  const { offset, checked } = tokens[index].meta;
+  const label = renderer.renderInlineAsText(tokens[index + 1].children, options, env).trim() || "Checklist item";
+  return `<input type="checkbox" data-task-checklist-offset="${offset}" aria-label="${safe(label)}"${checked ? " checked" : ""}> `;
+};
 const mobileLayout = matchMedia("(max-width: 640px)");
 const accountChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("pomo-grid-account") : null;
 const noteWriter = randomId();
@@ -485,8 +518,8 @@ function recentRecordsMarkup(entries) {
   return markup + "</div>";
 }
 
-function renderMarkdown(container, value, empty) {
-  if (value?.trim()) container.innerHTML = markdown.render(value);
+function renderMarkdown(container, value, empty, { taskChecklist = false } = {}) {
+  if (value?.trim()) container.innerHTML = markdown.render(value, { taskChecklist });
   else container.textContent = empty;
 }
 

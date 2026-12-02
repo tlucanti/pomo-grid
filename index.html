@@ -223,10 +223,9 @@
                 <section class="task-detail-notes" aria-labelledby="managed-task-notes-heading">
                   <div class="task-small-heading">
                     <h3 id="managed-task-notes-heading">Notes</h3>
-                    <button type="button" class="task-preview-button" data-task-action="preview-notes">Preview Markdown</button>
                   </div>
-                  <label class="field"><span class="sr-only">Notes (Markdown)</span><textarea name="notes" rows="5" placeholder="Add a description…"></textarea></label>
-                  <div id="managed-task-markdown" class="markdown" aria-label="Notes preview" tabindex="-1" hidden></div>
+                  <label class="field" hidden><span class="sr-only">Notes (Markdown)</span><textarea name="notes" rows="5" placeholder="Add a description…"></textarea></label>
+                  <div id="managed-task-markdown" class="markdown" role="group" aria-label="Notes preview" aria-description="Press Enter to edit notes." tabindex="0" hidden></div>
                 </section>
                 <section id="managed-task-subtasks" class="task-detail-subtasks" aria-labelledby="managed-subtasks-heading" hidden>
                   <div class="task-small-heading">

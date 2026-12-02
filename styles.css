@@ -721,7 +721,13 @@ details[open] > summary.task-property > [data-icon="down"] { transform: rotate(1
 .task-preview-button:hover { text-decoration: underline; }
 #managed-task-markdown {
   min-height: 116px; padding: 9px; overflow-wrap: anywhere; background: #1a1e28;
-  border: 1px solid #353d51; border-radius: 8px; font-size: .9rem;
+  border: 1px solid #353d51; border-radius: 8px; font-size: .9rem; cursor: text;
+}
+#managed-task-markdown:hover { border-color: #4b5570; }
+#managed-task-markdown:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.task-checklist-item { list-style-type: none; }
+.task-checklist-item input[type="checkbox"] {
+  margin: 0 .25em 0 -1.35em; vertical-align: middle; accent-color: var(--accent); cursor: pointer;
 }
 .task-small-heading { justify-content: space-between; font-size: .88rem; font-weight: 650; }
 .task-reminder-editor { display: grid; gap: 5px; }

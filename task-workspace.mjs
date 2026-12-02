@@ -58,7 +58,7 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
   const fields = form.elements;
   const schedule = $("#managed-task-schedule");
   const notesPreview = $("#managed-task-markdown");
-  const previewButton = $('[data-task-action="preview-notes"]');
+  const notesField = fields.notes.closest("label");
   const editorPopovers = [...editor.querySelectorAll("[data-task-popover]")];
   const subtaskInput = $("#managed-subtask-title");
   const subtaskAdd = $('[data-task-action="add-child"]');
@@ -410,11 +410,15 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
   }
 
   function setNotePreview(preview) {
-    fields.notes.hidden = preview;
     notesPreview.hidden = !preview;
-    previewButton.textContent = preview ? "Edit notes" : "Preview Markdown";
-    if (preview) renderMarkdown(notesPreview, fields.notes.value, "No notes yet.");
+    notesField.hidden = preview;
+    if (preview) renderMarkdown(notesPreview, fields.notes.value, fields.notes.placeholder, { taskChecklist: true });
     else notesPreview.replaceChildren();
+  }
+
+  function editNotes() {
+    setNotePreview(false);
+    fields.notes.focus();
   }
 
   function renderEditorProperties() {
@@ -624,7 +628,7 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
       subtaskInput.value = context.subtaskTitle;
       subtaskAdd.disabled = !subtaskInput.value.trim();
     }
-    setNotePreview(!switching && !notesPreview.hidden);
+    setNotePreview(switching || !notesPreview.hidden);
     renderLocation();
 
     const sessions = item ? state.records.filter(record => record.taskId === item.id) : [];
@@ -953,12 +957,6 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
       case "schedule-date":
         setEditorDate(value);
         break;
-      case "preview-notes": {
-        const preview = notesPreview.hidden;
-        setNotePreview(preview);
-        (preview ? notesPreview : fields.notes).focus();
-        break;
-      }
       case "add-child":
         await addEditorSubtask();
         break;
@@ -1103,6 +1101,31 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
     event.preventDefault();
     captureEditor();
     flushEditor(activeEditor);
+  });
+  notesPreview.addEventListener("click", event => {
+    if (event.target.closest("a, input") || document.getSelection()?.isCollapsed === false) return;
+    editNotes();
+  });
+  notesPreview.addEventListener("keydown", event => {
+    if (event.target !== notesPreview || event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    editNotes();
+  });
+  fields.notes.addEventListener("blur", () => {
+    if (notesPreview.hidden) setNotePreview(true);
+  });
+  fields.notes.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    event.preventDefault();
+    setNotePreview(true);
+    notesPreview.focus();
+  });
+  notesPreview.addEventListener("input", event => {
+    const checkbox = event.target;
+    if (!checkbox.matches("input[data-task-checklist-offset]")) return;
+    const offset = Number(checkbox.dataset.taskChecklistOffset);
+    const notes = fields.notes.value;
+    fields.notes.value = notes.slice(0, offset) + (checkbox.checked ? "x" : " ") + notes.slice(offset + 1);
   });
   form.addEventListener("input", editorChanged);
   fields.listId.addEventListener("change", () => {
