@@ -22,6 +22,7 @@ const icons = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   filter: '<path d="M4 6h16M7 12h10m-7 6h4"/>',
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   flag: '<path d="M5 21V4m0 1c6-4 8 4 14 0v9c-6 4-8-4-14 0"/>',
   bell: '<path d="M6 9a6 6 0 0 1 12 0v4l2 3H4l2-3zm4 10a2 2 0 0 0 4 0"/>',
