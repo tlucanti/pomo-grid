@@ -8,7 +8,8 @@ import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { applyAction, RequestError } from "./account-state.mjs";
+import { applyAction } from "./account-state.mjs";
+import { RequestError } from "./task-state.mjs";
 import { initialState } from "./model.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -79,6 +80,8 @@ const assets = new Map([
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
+  ["/tasks.mjs", ["tasks.mjs", "text/javascript; charset=utf-8"]],
+  ["/task-workspace.mjs", ["task-workspace.mjs", "text/javascript; charset=utf-8"]],
   ["/model.mjs", ["model.mjs", "text/javascript; charset=utf-8"]],
   ["/calendar.mjs", ["calendar.mjs", "text/javascript; charset=utf-8"]],
   ["/vendor/markdown-it.mjs", ["vendor/markdown-it.mjs", "text/javascript; charset=utf-8"]],

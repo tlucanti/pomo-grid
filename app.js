@@ -4,6 +4,8 @@ import {
   periodFor, durationOf, recordsIn,
 } from "./model.mjs";
 import { calendarMarkup, clockText, clockTime, parseClock, timeOnDate, dateKey, pad, safe, shortDate, timeRange } from "./calendar.mjs";
+import { indexTasks, taskTree } from "./tasks.mjs";
+import { createTaskWorkspace } from "./task-workspace.mjs";
 import MarkdownIt from "./vendor/markdown-it.mjs";
 
 function randomId() {
@@ -14,6 +16,17 @@ function randomId() {
 const icons = {
   logo: '<circle cx="12" cy="12" r="7.5"/><path d="M12 7.9v4.5l2.9 1.7M9.5 2.5h5"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 8v3l2 1m4.2-7.2L20 5"/>',
+  tasks: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 2.5 2.5L16 9"/>',
+  inbox: '<path d="M4 13l3-7h10l3 7v5H4zm0 0h5l1 2h4l1-2h5"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  filter: '<path d="M4 6h16M7 12h10m-7 6h4"/>',
+  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  flag: '<path d="M5 21V4m0 1c6-4 8 4 14 0v9c-6 4-8-4-14 0"/>',
+  bell: '<path d="M6 9a6 6 0 0 1 12 0v4l2 3H4l2-3zm4 10a2 2 0 0 0 4 0"/>',
+  branch: '<path d="M7 5v9a3 3 0 0 0 3 3h7m-3-3 3 3-3 3"/>',
+  repeat: '<path d="M18 4l3 3-3 3m3-3H7a4 4 0 0 0-4 4m3 9-3-3 3-3m-3 3h14a4 4 0 0 0 4-4"/>',
   chart: '<path d="M4 4v16h16M8 15v-3m5 3V8m5 7V5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m9 3-.5 2.1-1.8 1-2-.6-1.8 3.1 1.5 1.5v2.8L3 14.5l1.8 3.1 2-.6 1.8 1 .5 2.1h3.7l.5-2.1 1.8-1 2 .6 1.8-3.1-1.5-1.6v-2.8l1.5-1.5-1.8-3.1-2 .6-1.8-1-.5-2.1Z" transform="translate(1 0)"/>',
   calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h1m4 0h1"/>',
@@ -114,6 +127,7 @@ function applyPacket(packet) {
   session.version = packet.version;
   state = restoreState(packet.state);
   render();
+  taskWorkspace.onAccountUpdate();
 }
 
 function openAccount(packet) {
@@ -167,6 +181,8 @@ function lockAccount() {
   }
   $("#session-note").value = "";
   $("#task-form").reset();
+  $("#managed-focus-task").replaceChildren();
+  taskWorkspace.reset();
   $("#record-form").reset();
   for (const dialog of $$("dialog[open]:not(#auth-dialog)")) dialog.close();
   $("#auth-form").reset();
@@ -197,7 +213,7 @@ async function checkSession() {
   }
 }
 
-function runForAccount(operation) {
+function runForAccount(operation, onError = undefined) {
   const context = session;
   if (!context) return Promise.resolve(null);
   const result = context.queue.then(async () => {
@@ -212,7 +228,8 @@ function runForAccount(operation) {
           noteSaveFailed = true;
           renderNoteStatus();
         }
-        announce(error.message);
+        if (onError) onError(error);
+        else announce(error.message);
       }
       return null;
     }
@@ -221,7 +238,7 @@ function runForAccount(operation) {
   return result;
 }
 
-function update(action) {
+function update(action, { onError } = {}) {
   return runForAccount(async context => {
     const draft = pendingDraft;
     if (action.type === "draft" && !draft) return true;
@@ -238,7 +255,7 @@ function update(action) {
     if (packet.sound) chime();
     if (packet.version > previousVersion) accountChannel?.postMessage("state");
     return action.type === "draft" && !packet.draftSaved ? null : packet;
-  });
+  }, onError);
 }
 
 function flushDraft() {
@@ -562,7 +579,9 @@ function renderFilters() {
   if (state.records.some(record => !record.task)) options.set("untitled", noTask);
   for (const name of knownTasks()) options.set(`task:${name}`, name);
   if (!options.has(taskFilter)) taskFilter = "";
-  select.replaceChildren(...[...options].map(([key, label]) => new Option(label, key)));
+  const choices = document.createDocumentFragment();
+  for (const [key, label] of options) choices.append(new Option(label, key));
+  select.replaceChildren(choices);
   select.value = taskFilter;
 }
 
@@ -607,13 +626,16 @@ function render() {
   renderGoal();
   if (view === "focus") renderDashboard();
   if (view === "timeline") renderTimeline();
-  $("#task-suggestions").replaceChildren(...knownTasks().map(task => new Option(task)));
+  if (view === "tasks") taskWorkspace.render();
+  const suggestions = document.createDocumentFragment();
+  for (const task of knownTasks()) suggestions.append(new Option(task));
+  $("#task-suggestions").replaceChildren(suggestions);
 }
 
 function route() {
   if (!session) return;
   const requested = location.hash.slice(1);
-  const next = requested === "timeline" ? "timeline" : "focus";
+  const next = ["timeline", "tasks"].includes(requested) ? requested : "focus";
   if (view !== next) {
     hideCalendarPreview();
     window.scrollTo(0, 0);
@@ -817,14 +839,32 @@ $$("[data-note-mode]").forEach(button => button.addEventListener("click", () => 
 
 $("#choose-task").addEventListener("click", () => {
   const { task, timer } = state;
-  $("#task-form").elements.task.value = timer.phase === "focus" && timer.status !== "idle" ? timer.task : task;
+  const picker = $("#managed-focus-task");
+  const inProgress = timer.phase === "focus" && timer.status !== "idle";
+  picker.replaceChildren(new Option("Choose a task…", ""));
+  if (!inProgress) {
+    for (const { item, blocked } of taskTree(indexTasks(state.tasks.items).children)) {
+      if (!item.completedAt && !blocked) picker.append(new Option(item.title, item.id));
+    }
+    if (state.taskId) picker.value = state.taskId;
+  }
+  $("#managed-focus-task-field").hidden = inProgress || picker.options.length <= 1;
+  $("#task-form").elements.task.value = inProgress ? timer.task : task;
   $("#task-dialog").showModal();
 });
 $("#task-form").addEventListener("submit", async event => {
   event.preventDefault();
   const name = event.currentTarget.elements.task.value.trim();
-  if (await update({ type: "task", task: name })) $("#task-dialog").close();
+  const id = $("#managed-focus-task").value;
+  const item = id && state.tasks.items.find(task => task.id === id);
+  const action = item ? { type: "focus-task", id, revision: item.revision } : { type: "task", task: name };
+  if (await update(action)) $("#task-dialog").close();
 });
+$("#managed-focus-task").addEventListener("change", event => {
+  const title = state.tasks.items.find(task => task.id === event.target.value)?.title;
+  if (title) $("#task-form").elements.task.value = title;
+});
+$("#task-form").elements.task.addEventListener("input", () => { $("#managed-focus-task").value = ""; });
 
 $("#record-form").addEventListener("submit", saveRecord);
 $("#record-form").elements.note.addEventListener("input", event => renderRecordNote(event.currentTarget.value));
@@ -1029,4 +1069,8 @@ $("#logout").addEventListener("click", async () => {
   }
 });
 
+const taskWorkspace = createTaskWorkspace({
+  getState: () => state, getUsername: () => session?.username,
+  update, announce, icon, newId: randomId, confirmAction, renderMarkdown, durationText,
+});
 checkSession();

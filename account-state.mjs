@@ -2,14 +2,12 @@ import {
   DURATION_LIMITS, MINUTE, finishBreak, finishFocus, pauseTimer, settleTimer, startTimer, updateSettings,
 } from "./model.mjs";
 
-export class RequestError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+import { applyTaskAction, RequestError } from "./task-state.mjs";
 
 const timerActions = new Set(["start", "pause", "resume", "focus-complete", "end-focus", "include-overtime", "break-complete", "skip-break"]);
+const workspaceActions = new Set([
+  "save-task", "delete-task", "complete-task", "move-task", "focus-task", "save-task-collection", "delete-task-collection",
+]);
 const dateLimit = 8_640_000_000_000_000;
 const settingRanges = { ...DURATION_LIMITS, goal: 960 };
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -41,7 +39,7 @@ function recordFields(value) {
   if (!isObject(value) || !validId(value.id) || !validDate(value.start) || !validDate(value.end) || value.end <= value.start) {
     throw new RequestError(400, "Invalid session times.");
   }
-  return { id: value.id, start: value.start, end: value.end, task: text(value.task, 80), note: text(value.note, 8000) };
+  return { id: value.id, start: value.start, end: value.end, task: text(value.task, Infinity), note: text(value.note, 8000) };
 }
 
 function applyDraft(state, value) {
@@ -87,6 +85,8 @@ export function applyAction(state, action, now) {
   let message;
   if (timerActions.has(action.type)) {
     message = timerAction(state, action, now);
+  } else if (workspaceActions.has(action.type)) {
+    message = applyTaskAction(state, action, now);
   } else {
     switch (action.type) {
       case "sync":
@@ -95,10 +95,18 @@ export function applyAction(state, action, now) {
       case "settings":
         updateSettings(state, settingsChanges(action.changes), now);
         break;
-      case "task":
-        state.task = text(action.task, 80).trim();
-        if (state.timer.phase === "focus" && state.timer.status !== "idle") state.timer.task = state.task;
+      case "task": {
+        const label = text(action.task, Infinity).trim();
+        const activeFocus = state.timer.phase === "focus" && state.timer.status !== "idle";
+        if (activeFocus && state.timer.task === label) break;
+        if (state.task !== label) delete state.taskId;
+        state.task = label;
+        if (activeFocus) {
+          state.timer.task = label;
+          delete state.timer.taskId;
+        }
         break;
+      }
       case "save-record": {
         const record = recordFields(action.record);
         if (record.end > now + MINUTE) throw new RequestError(400, "A session can’t end in the future.");
@@ -108,6 +116,7 @@ export function applyAction(state, action, now) {
         if (!action.edit && existing) break;
         const unchanged = existing?.start === record.start && existing.end === record.end;
         const updated = { ...existing, ...record, kind: existing?.kind ?? "manual", segments: unchanged ? existing.segments : [[record.start, record.end]] };
+        if (existing && existing.task !== record.task) delete updated.taskId;
         if (existing && existing.note !== record.note) {
           delete updated.draftId;
           delete updated.noteEdit;

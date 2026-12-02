@@ -7,7 +7,8 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "check": "node --check app.js && node --check calendar.mjs && node --check model.mjs && node --check account-state.mjs && node --check server.mjs && node --check vendor/markdown-it.mjs && node --check scripts/healthcheck.mjs",
+    "check": "node --check app.js && node --check task-workspace.mjs && node --check tasks.mjs && node --check task-state.mjs && node --check calendar.mjs && node --check model.mjs && node --check account-state.mjs && node --check server.mjs && node --check vendor/markdown-it.mjs && node --check scripts/healthcheck.mjs",
+    "test": "node --test",
     "healthcheck": "node scripts/healthcheck.mjs"
   }
 }
