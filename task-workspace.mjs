@@ -19,6 +19,7 @@ const monthFormat = new Intl.DateTimeFormat("en", { month: "long", year: "numeri
 const fullDayFormat = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: "UTC" });
 const reminderFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 const relativeDates = { today: 0, tomorrow: 1 };
+const taskSaveDelay = 450;
 const taskFieldNames = ["title", "notes", "priority", "tags", "date", "time", "endDate", "endTime", "repeat", "interval"];
 const $ = selector => document.querySelector(selector);
 const alpha = (first, second) => first.localeCompare(second);
@@ -46,7 +47,7 @@ function matchesSearch(item, query) {
   return !query || [item.title, item.notes, ...item.tags].some(part => part.toLowerCase().includes(query));
 }
 
-export function createTaskWorkspace({ getState, getUsername, update, announce, icon, newId, confirmAction, renderMarkdown, durationText }) {
+export function createTaskWorkspace({ getState, getUsername, update, announce, icon, newId, confirmAction, renderMarkdown, durationText, refreshAccount }) {
   const page = $("#tasks-page");
   const navigation = $("#task-navigation");
   const navToggle = page.querySelector(".task-nav-toggle");
@@ -71,6 +72,8 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
   const notifications = () => globalThis.Notification;
   const delivered = new Set();
   const editorDrafts = new Map();
+  const saveStatus = $("#managed-task-save-status");
+  const retrySave = $('[data-task-action="retry-autosave"]');
 
   let selection = "inbox";
   let mode = "list";
@@ -79,7 +82,6 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
   let activeCollection;
   let draggedTask;
   let editingParent;
-  let editorValues;
   let active = false;
   let quickAttempt;
 
@@ -110,8 +112,8 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
     render();
   }
 
-  function taskButton(action, text, { value = "", id = "", css = "button compact-button", label = "", graphic = "", saveFirst = false } = {}) {
-    return `<button type="button"${saveFirst ? " data-save-first" : ""} class="${css}" data-task-action="${action}" data-value="${safe(value)}" data-id="${safe(id)}"${label ? ` aria-label="${safe(label)}" title="${safe(label)}"` : ""}>${graphic ? icon(graphic) : ""}${text}</button>`;
+  function taskButton(action, text, { value = "", id = "", css = "button compact-button", label = "", graphic = "" } = {}) {
+    return `<button type="button" class="${css}" data-task-action="${action}" data-value="${safe(value)}" data-id="${safe(id)}"${label ? ` aria-label="${safe(label)}" title="${safe(label)}"` : ""}>${graphic ? icon(graphic) : ""}${text}</button>`;
   }
 
   function replaceRegion(target, html) {
@@ -447,7 +449,7 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
       }
       fields.date.value = date;
     }
-    updateEditorInputs();
+    editorChanged();
   }
 
   function renderLocation() {
@@ -468,21 +470,54 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
     };
   }
 
-  function isEditorDirty() {
-    return JSON.stringify(readEditor()) !== editorValues;
+  function editorData(item) {
+    return {
+      ...Object.fromEntries(taskFieldNames.map(key => [key, String(item[key] ?? "")])),
+      tags: item.tags.join(", "), repeat: item.repeat?.unit ?? "", interval: String(item.repeat?.interval ?? 1),
+      listId: item.listId, sectionId: item.sectionId, parentId: item.parentId, reminders: item.reminders.map(String),
+    };
   }
 
-  function closeEditor({ restoreFocus = true } = {}) {
+  function isEditorDirty(context) {
+    return JSON.stringify(context.data) !== context.saved;
+  }
+
+  function captureEditor() {
+    const context = activeEditor;
+    if (!context) return;
+    context.data = readEditor();
+    context.subtaskTitle = subtaskInput.value;
+    context.validation = [...form.elements].find(control => control.willValidate && !control.validity.valid)?.validationMessage;
+  }
+
+  function releaseEditor(context) {
+    if (editorDrafts.get(context.key) !== context || context === activeEditor || context.saving || context.pending ||
+        isEditorDirty(context) || context.subtaskTitle.trim()) return;
+    editorDrafts.delete(context.key);
+  }
+
+  function parkEditor() {
+    const context = activeEditor;
+    if (!context) return;
+    captureEditor();
+    activeEditor = null;
+    flushEditor(context);
+    releaseEditor(context);
+  }
+
+  function closeEditor({ restoreFocus = true, discard = false } = {}) {
     const context = activeEditor;
     const hadFocus = editor.contains(document.activeElement);
     editor.hidden = true;
-    activeEditor = null;
+    if (context && discard) {
+      clearTimeout(context.timer);
+      editorDrafts.delete(context.key);
+      activeEditor = null;
+    } else parkEditor();
     selectTaskRow();
-    if (!context) return;
-    editorDrafts.delete(context.key);
-    if (!restoreFocus || !hadFocus) return;
+    if (!context || !restoreFocus || !hadFocus) return;
     const trigger = context.trigger;
-    const row = context.item && $(`#task-results .task-title-button[data-id="${CSS.escape(context.item.id)}"]`);
+    const row = context.item && $(`#task-results .task-title-button[data-id="${CSS.escape(context.id)}"]`);
     const focusTarget = trigger?.isConnected && !trigger.closest("dialog, #managed-task-panel")
       ? trigger : row || $("#task-view-heading");
     focusTarget.focus({ preventScroll: true });
@@ -494,21 +529,51 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
     (activeEditor.item ? editorHeading : fields.title).focus({ preventScroll: true });
   }
 
-  function updateEditorInputs() {
-    renderEditorProperties();
-    fields.interval.disabled = !fields.repeat.value;
-    if (!fields.interval.value && fields.interval.disabled) fields.interval.value = 1;
-    const dirty = isEditorDirty();
-    for (const button of form.querySelectorAll("[data-save-first]")) {
-      button.disabled = dirty || (button.dataset.taskAction === "focus" && Boolean(activeEditor.item?.completedAt));
-      if (dirty) button.title = "Save your changes to use this action";
-      else button.removeAttribute("title");
-    }
+  function renderSaveStatus() {
+    if (!activeEditor) return;
+    const { error, item, data, saving } = activeEditor;
+    const dirty = isEditorDirty(activeEditor);
+    const label = error ? "Changes not saved" : saving || dirty && data.title.trim() ? "Saving…"
+      : item ? "All changes saved" : "Enter a title to create the task";
+    if (saveStatus.textContent !== label) saveStatus.textContent = label;
+    const reload = error?.status === 409 && Boolean(item);
+    retrySave.hidden = !error || error.validation || Boolean(error.status && error.status < 500 && !reload);
+    retrySave.textContent = reload ? "Reload latest" : "Retry";
   }
 
   function showFormError(target, error) {
     target.textContent = error?.message ?? "";
     target.hidden = !error;
+  }
+
+  function renderEditorActions(item) {
+    $("#managed-task-tools").hidden = !item;
+    $('[data-task-action="focus"]').disabled = Boolean(item?.completedAt);
+    const complete = $('[data-task-action="editor-complete"]');
+    const completed = Boolean(item?.completedAt);
+    complete.hidden = !item;
+    complete.innerHTML = completed ? icon("check") : "";
+    complete.setAttribute("aria-label", completed ? "Reopen task" : "Complete task");
+    complete.setAttribute("aria-pressed", String(completed));
+    for (const key of Object.keys(priorities)) complete.classList.toggle(`priority-${key}`, fields.priority.value === key);
+    renderEditorSubtasks(item);
+  }
+
+  function editorChanged() {
+    const context = activeEditor;
+    if (!context) return;
+    fields.interval.disabled = !fields.repeat.value;
+    if (!fields.interval.value && fields.interval.disabled) fields.interval.value = 1;
+    const previous = JSON.stringify(context.data);
+    captureEditor();
+    renderEditorProperties();
+    if (previous !== JSON.stringify(context.data)) {
+      context.error = null;
+      showFormError($("#managed-task-error"), null);
+      clearTimeout(context.timer);
+      if (isEditorDirty(context)) context.timer = setTimeout(() => flushEditor(context), taskSaveDelay);
+    }
+    renderSaveStatus();
   }
 
   function openEditor(item = null, defaults = taskDefaults(), trigger = null) {
@@ -521,27 +586,24 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
       focusEditor();
       return;
     }
-    if (switching && previous && (isEditorDirty() || subtaskInput.value.trim())) {
-      editorDrafts.set(previous.key, {
-        id: previous.id, revision: previous.revision, values: editorValues, data: readEditor(),
-        subtaskTitle: subtaskInput.value,
-      });
+    if (switching) parkEditor();
+    const context = editorDrafts.get(key) ?? {
+      key, id: item?.id ?? newId(), item, data: editorData(item ?? defaults), subtaskTitle: "",
+    };
+    if (!context.saved || item && !context.saving && !isEditorDirty(context) && item.revision !== context.item?.revision) {
+      context.item = item;
+      context.data = editorData(item ?? defaults);
+      context.saved = JSON.stringify(context.data);
+      context.error = null;
     }
-    const draft = switching ? editorDrafts.get(key) : undefined;
-    if (draft) editorDrafts.delete(key);
-    if (!item && draft?.revision != null) item = taskById(draft.id);
-    activeEditor = {
-      key, item, id: draft?.id ?? item?.id ?? newId(),
-      revision: draft ? draft.revision : item?.revision ?? null,
-      trigger: trigger ?? previous?.trigger,
-    };
-    const source = item ?? defaults;
-    const value = draft?.data ?? {
-      ...source, tags: source.tags.join(", "), repeat: source.repeat?.unit ?? "", interval: source.repeat?.interval ?? 1,
-    };
+    activeEditor = context;
+    editorDrafts.set(key, context);
+    context.trigger = trigger ?? context.trigger ?? previous?.trigger;
+    item = context.item;
+    const value = context.data;
     editingParent = value.parentId;
     form.reset();
-    showFormError($("#managed-task-error"), null);
+    showFormError($("#managed-task-error"), context.error);
     editorHeading.textContent = item ? "Task details" : editingParent ? "New subtask" : "New task";
     for (const key of taskFieldNames) fields[key].value = value[key];
     fields.listId.innerHTML = listOptions(workspace, value.listId);
@@ -552,12 +614,11 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
     if (switching) {
       schedule.open = false;
       for (const popup of editorPopovers) popup.open = false;
-      subtaskInput.value = draft?.subtaskTitle ?? "";
+      subtaskInput.value = context.subtaskTitle;
       subtaskAdd.disabled = !subtaskInput.value.trim();
     }
     setNotePreview(!switching && !notesPreview.hidden);
     renderLocation();
-    renderEditorSubtasks(item);
 
     const sessions = item ? state.records.filter(record => record.taskId === item.id) : [];
     const history = $("#managed-task-history");
@@ -566,16 +627,10 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
       const ms = sessions.reduce((total, record) => total + durationOf(record.segments), 0);
       history.textContent = `${sessions.length} focus ${sessions.length === 1 ? "session" : "sessions"} · ${durationText(ms)}`;
     } else history.textContent = "";
-    $("#managed-task-tools").hidden = !item;
-    const complete = $('[data-task-action="editor-complete"]');
-    const completed = Boolean(item?.completedAt);
-    complete.hidden = !item;
-    complete.innerHTML = completed ? icon("check") : "";
-    complete.setAttribute("aria-label", completed ? "Reopen task" : "Complete task");
-    complete.setAttribute("aria-pressed", String(completed));
-    for (const key of Object.keys(priorities)) complete.classList.toggle(`priority-${key}`, fields.priority.value === key);
-    editorValues = draft?.values ?? JSON.stringify(readEditor());
-    updateEditorInputs();
+    renderEditorActions(item);
+    captureEditor();
+    renderEditorProperties();
+    renderSaveStatus();
     editor.hidden = false;
     selectTaskRow();
     if (switching) {
@@ -612,6 +667,7 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
         if (parked?.id === context.id && parked.subtaskTitle.trim() === title) parked.subtaskTitle = "";
         if (activeEditor?.id === context.id && subtaskInput.value.trim() === title) {
           subtaskInput.value = "";
+          context.subtaskTitle = "";
           if (activeEditor === context) subtaskInput.focus();
         }
       }
@@ -651,59 +707,111 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
 
   async function updateFromEditor(context, action) {
     if (context.pending) return null;
-    context.pending = true;
+    context.pending = update(action, { onError: error => {
+      if (activeEditor === context) showFormError($("#managed-task-error"), error);
+      else announce(error.message);
+    } });
     try {
-      return await update(action, { onError: error => {
-        if (activeEditor === context) showFormError($("#managed-task-error"), error);
-        else announce(error.message);
-      } });
-    } finally {
-      context.pending = false;
-    }
-  }
-
-  function toggleTask(item, context) {
-    if (!item) return;
-    const action = { type: "complete-task", id: item.id, revision: item.revision, completed: !item.completedAt };
-    return context ? updateFromEditor(context, action) : update(action);
-  }
-
-  async function submitTask(event) {
-    event.preventDefault();
-    const context = activeEditor;
-    const button = form.querySelector("button[type='submit']");
-    if (button.disabled || context.pending) return;
-    button.disabled = true;
-    showFormError($("#managed-task-error"), null);
-    const value = readEditor();
-    const submitted = JSON.stringify(value);
-    const item = {
-      ...value, id: context.id, tags: value.tags.split(","), reminders: value.reminders.map(Number),
-      repeat: value.repeat ? { unit: value.repeat, interval: Number(value.interval) } : null,
-    };
-    try {
-      if (!await updateFromEditor(context, { type: "save-task", item, revision: context.revision })) return;
-      const saved = taskById(context.id);
-      if (!saved) return;
-      const draft = editorDrafts.get(context.key);
-      if (draft?.id === saved.id) {
-        if (JSON.stringify(draft.data) === submitted && !draft.subtaskTitle.trim()) editorDrafts.delete(context.key);
-        else Object.assign(draft, { revision: saved.revision, values: submitted });
-      }
-      if (activeEditor?.id === saved.id) {
-        if (JSON.stringify(readEditor()) === submitted) {
-          editorValues = submitted;
-          openEditor(saved);
-        } else {
-          Object.assign(activeEditor, { item: saved, revision: saved.revision });
-          editorValues = submitted;
-          updateEditorInputs();
-          selectTaskRow();
+      const packet = await context.pending;
+      if (packet && action.type === "complete-task" && action.id === context.id) {
+        context.item = packet.state.tasks.items.find(item => item.id === context.id);
+        if (activeEditor === context) {
+          renderEditorActions(context.item);
+          renderEditorProperties();
         }
       }
+      return packet;
     } finally {
-      button.disabled = false;
+      context.pending = null;
+      releaseEditor(context);
     }
+  }
+
+  async function toggleTask(item, context) {
+    if (!item) return;
+    const edits = editorDrafts.get(item.id);
+    if (!await flushEditor(edits)) return;
+    const current = taskById(item.id);
+    if (!current) return;
+    const action = { type: "complete-task", id: current.id, revision: current.revision, completed: !current.completedAt };
+    const target = context ?? edits;
+    return target ? updateFromEditor(target, action) : update(action);
+  }
+
+  function showAutosaveError(context, error) {
+    context.error = error;
+    if (activeEditor === context) showFormError($("#managed-task-error"), error);
+    else announce(`Edits to “${context.item?.title ?? (context.data.title.trim() || "New task")}” are unsaved. ${error.message}`);
+  }
+
+  async function saveEditorChanges(context) {
+    while (editorDrafts.get(context.key) === context && isEditorDirty(context)) {
+      const value = context.data;
+      if (!value.title.trim() || context.validation) {
+        showAutosaveError(context, {
+          message: !value.title.trim() ? "Enter a title to save this task." : context.validation,
+          validation: true,
+        });
+        return false;
+      }
+      clearTimeout(context.timer);
+      const item = {
+        ...value, id: context.id, tags: value.tags.split(","), reminders: value.reminders.map(Number),
+        repeat: value.repeat ? { unit: value.repeat, interval: Number(value.interval) } : null,
+      };
+      const packet = await update({ type: "save-task", item, revision: context.item?.revision ?? null }, {
+        quiet: true,
+        onError: error => {
+          if (!isEditorDirty(context)) return;
+          showAutosaveError(context, error.status === 409
+            ? { status: 409, message: "This task changed elsewhere. Your edits are still here." } : error);
+        },
+      });
+      if (editorDrafts.get(context.key) !== context) return false;
+      if (!packet) {
+        if (context.error?.status !== 409 && JSON.stringify(context.data) !== JSON.stringify(value)) continue;
+        return false;
+      }
+      const saved = packet.state.tasks.items.find(item => item.id === context.id);
+      if (!saved) return false;
+
+      context.saved = JSON.stringify(value);
+      context.error = null;
+      if (!context.item) {
+        editorDrafts.delete(context.key);
+        context.key = saved.id;
+        editorDrafts.set(context.key, context);
+      }
+      context.item = saved;
+      if (activeEditor === context) {
+        editorHeading.textContent = "Task details";
+        showFormError($("#managed-task-error"), null);
+        renderEditorActions(saved);
+        selectTaskRow();
+      }
+    }
+    return true;
+  }
+
+  function flushEditor(context) {
+    if (!context) return Promise.resolve(true);
+    clearTimeout(context.timer);
+    if (context.saving) return context.saving;
+    if (!isEditorDirty(context)) return Promise.resolve(true);
+    if (context.pending) return context.pending.then(() => flushEditor(context));
+    context.saving = saveEditorChanges(context).finally(() => {
+      context.saving = null;
+      releaseEditor(context);
+      if (activeEditor === context) renderSaveStatus();
+    });
+    if (activeEditor === context) renderSaveStatus();
+    return context.saving;
+  }
+
+  async function flushEdits() {
+    captureEditor();
+    const results = await Promise.all([...editorDrafts.values()].map(flushEditor));
+    return results.every(Boolean);
   }
 
   async function submitCollection(event) {
@@ -810,6 +918,21 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
       case "close-editor":
         closeEditor();
         break;
+      case "retry-autosave": {
+        const context = activeEditor;
+        if (context.error?.status !== 409) {
+          flushEditor(context);
+          break;
+        }
+        confirmAction("Reload the latest task?", "Unsaved edits in this pane will be discarded.", "Reload task", async () => {
+          await refreshAccount();
+          if (activeEditor !== context) return;
+          const item = taskById(context.id);
+          closeEditor({ restoreFocus: false, discard: true });
+          if (item) openEditor(item, undefined, context.trigger);
+        });
+        break;
+      }
       case "add":
         openEditor(null, taskDefaults(button.dataset), button);
         break;
@@ -840,7 +963,7 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
         replaceSections(fields.listId.value, root?.sectionId);
         editingParent = "";
         renderLocation();
-        updateEditorInputs();
+        editorChanged();
         break;
       }
       case "complete":
@@ -851,13 +974,13 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
         break;
       case "editor-complete": {
         const context = activeEditor;
-        if (await toggleTask(context.item, context) && activeEditor === context && !isEditorDirty()) openEditor(taskById(context.item.id));
+        await toggleTask(context.item, context);
         break;
       }
       case "focus": {
         const context = activeEditor;
-        const item = context.item;
-        if (await updateFromEditor(context, { type: "focus-task", id: item.id, revision: context.revision }) && activeEditor === context) {
+        if (!await flushEditor(context) || activeEditor !== context) break;
+        if (await updateFromEditor(context, { type: "focus-task", id: context.id, revision: context.item.revision }) && activeEditor === context) {
           closeEditor({ restoreFocus: false });
           location.hash = "focus";
         }
@@ -865,20 +988,24 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
       }
       case "remove-task": {
         const context = activeEditor;
-        const item = context.item;
         confirmAction("Delete this task?", "This also deletes its subtasks.", "Delete task", async () => {
-          if (await updateFromEditor(context, { type: "delete-task", id: item.id, revision: context.revision }) && activeEditor === context) closeEditor();
+          if (context.saving) await context.saving;
+          const item = taskById(context.id);
+          if (!item) return;
+          clearTimeout(context.timer);
+          if (await updateFromEditor(context, { type: "delete-task", id: context.id, revision: item.revision }) &&
+              activeEditor === context) closeEditor({ discard: true });
         });
         break;
       }
       case "add-reminder":
         reminderField(0).focus();
-        updateEditorInputs();
+        editorChanged();
         break;
       case "remove-reminder":
         button.closest(".task-reminder-row").remove();
         $("[data-task-action='add-reminder']").focus();
-        updateEditorInputs();
+        editorChanged();
         break;
       case "add-collection":
         openCollection(value, null, id);
@@ -957,22 +1084,23 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
   fields.title.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
-    form.requestSubmit();
+    captureEditor();
+    flushEditor(activeEditor);
   });
   subtaskInput.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.isComposing) return;
     event.preventDefault();
     addEditorSubtask();
   });
-  form.addEventListener("invalid", event => {
-    const disclosure = event.target.closest("details");
-    if (disclosure) disclosure.open = true;
-  }, true);
-  form.addEventListener("submit", submitTask);
-  form.addEventListener("input", updateEditorInputs);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    captureEditor();
+    flushEditor(activeEditor);
+  });
+  form.addEventListener("input", editorChanged);
   fields.listId.addEventListener("change", () => {
     replaceSections(fields.listId.value);
-    updateEditorInputs();
+    editorChanged();
   });
   collectionForm.addEventListener("submit", submitCollection);
 
@@ -1001,28 +1129,48 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
     results.querySelector(".task-drop-target")?.classList.remove("task-drop-target");
     target.classList.add("task-drop-target");
   });
-  results.addEventListener("drop", event => {
+  results.addEventListener("drop", async event => {
     const target = event.target.closest("[data-drop-section]");
     if (!target || !draggedTask) return;
     event.preventDefault();
-    const { id, listId, sectionId, revision } = draggedTask;
+    const { id, listId, sectionId } = draggedTask;
+    const destination = target.dataset.dropSection;
     draggedTask = null;
     target.classList.remove("task-drop-target");
-    if (sectionId !== target.dataset.dropSection) update({ type: "move-task", id, listId, revision, sectionId: target.dataset.dropSection });
+    if (sectionId === destination || !await flushEditor(editorDrafts.get(id))) return;
+    const current = taskById(id);
+    if (current) update({ type: "move-task", id, listId, revision: current.revision, sectionId: destination });
   });
   results.addEventListener("dragend", () => {
     draggedTask = null;
     results.querySelector(".task-drop-target")?.classList.remove("task-drop-target");
   });
   setInterval(checkReminders, 15_000);
-  document.addEventListener("visibilitychange", checkReminders);
+  document.addEventListener("visibilitychange", () => {
+    checkReminders();
+    if (document.hidden) flushEdits();
+  });
+  addEventListener("online", flushEdits);
+  addEventListener("beforeunload", event => {
+    captureEditor();
+    if (![...editorDrafts.values()].some(context => context.saving || isEditorDirty(context))) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
 
   return {
     render,
+    flushEdits,
     onAccountUpdate() {
       const current = activeEditor?.item && taskById(activeEditor.item.id);
-      if (activeEditor?.item && !current) closeEditor();
-      else if (current && current.revision !== activeEditor.revision && !activeEditor.pending && !isEditorDirty()) {
+      if (activeEditor?.item && !current && !activeEditor.pending) {
+        if (!isEditorDirty(activeEditor)) closeEditor({ discard: true });
+        else {
+          clearTimeout(activeEditor.timer);
+          showAutosaveError(activeEditor, { status: 409, message: "This task was deleted elsewhere. Your edits are still here." });
+          renderSaveStatus();
+        }
+      } else if (current && current.revision !== activeEditor.item.revision && !activeEditor.pending && !activeEditor.saving && !isEditorDirty(activeEditor)) {
         openEditor(current);
       } else if (current) renderEditorSubtasks(current);
       if (reminderDialog.open) renderReminders();
@@ -1047,13 +1195,13 @@ export function createTaskWorkspace({ getState, getUsername, update, announce, i
       mode = "list";
       calendarDate = todayKey();
       sort.value = "date";
-      closeEditor({ restoreFocus: false });
+      closeEditor({ restoreFocus: false, discard: true });
+      for (const draft of editorDrafts.values()) clearTimeout(draft.timer);
       editorDrafts.clear();
       activeCollection = null;
       quickAttempt = null;
       draggedTask = null;
       editingParent = "";
-      editorValues = "";
       delivered.clear();
     },
   };

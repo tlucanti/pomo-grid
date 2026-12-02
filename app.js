@@ -239,7 +239,7 @@ function runForAccount(operation, onError = undefined) {
   return result;
 }
 
-function update(action, { onError } = {}) {
+function update(action, { onError, quiet = false } = {}) {
   return runForAccount(async context => {
     const draft = pendingDraft;
     if (action.type === "draft" && !draft) return true;
@@ -252,7 +252,7 @@ function update(action, { onError } = {}) {
     applyPacket(packet);
     if (draft && packet.version === previousVersion && view === "focus") renderNotes();
     else renderNoteStatus();
-    if (packet.message) announce(packet.message);
+    if (packet.message && !quiet) announce(packet.message);
     if (packet.sound) chime();
     if (packet.version > previousVersion) accountChannel?.postMessage("state");
     return action.type === "draft" && !packet.draftSaved ? null : packet;
@@ -638,6 +638,7 @@ function route() {
   const requested = location.hash.slice(1);
   const next = ["timeline", "tasks"].includes(requested) ? requested : "focus";
   if (view !== next) {
+    if (view === "tasks") taskWorkspace.flushEdits();
     hideCalendarPreview();
     window.scrollTo(0, 0);
   }
@@ -1059,10 +1060,12 @@ $("#logout").addEventListener("click", async () => {
   const button = $("#logout");
   button.disabled = true;
   try {
-    if (await flushDraft()) {
+    const noteSaved = await flushDraft();
+    const tasksSaved = await taskWorkspace.flushEdits();
+    if (noteSaved && tasksSaved) {
       await signOut();
     } else if (session) {
-      confirmAction("Log out with an unsaved note?", "Copy the unsaved note before logging out if you want to keep it.",
+      confirmAction("Log out with unsaved edits?", "Unsaved edits will be discarded if you log out now.",
         "Log out", signOut);
     }
   } finally {
@@ -1072,6 +1075,6 @@ $("#logout").addEventListener("click", async () => {
 
 const taskWorkspace = createTaskWorkspace({
   getState: () => state, getUsername: () => session?.username,
-  update, announce, icon, newId: randomId, confirmAction, renderMarkdown, durationText,
+  update, announce, icon, newId: randomId, confirmAction, renderMarkdown, durationText, refreshAccount: checkSession,
 });
 checkSession();

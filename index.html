@@ -180,7 +180,7 @@
               <div class="dialog-heading task-pane-heading"><h2 id="managed-task-title" tabindex="-1">New task</h2><button class="button icon-button small" type="button" data-task-action="close-editor" aria-label="Close task details"><span data-icon="close"></span></button></div>
               <div class="task-pane-body">
                 <div class="task-detail-title">
-                  <button type="button" class="task-check" data-task-action="editor-complete" data-save-first aria-label="Complete task" hidden></button>
+                  <button type="button" class="task-check" data-task-action="editor-complete" aria-label="Complete task" hidden></button>
                   <label class="field"><span class="sr-only">Title</span><textarea name="title" rows="1" required placeholder="What needs to be done?"></textarea></label>
                 </div>
                 <div id="managed-task-parent" class="task-relationship" hidden></div>
@@ -260,15 +260,15 @@
                   <details id="managed-task-tools" data-task-popover hidden>
                     <summary class="task-property" aria-label="More task actions"><span data-icon="more"></span></summary>
                     <div class="task-pane-popup task-pane-actions">
-                      <button type="button" class="button compact-button" data-task-action="focus" data-save-first><span data-icon="timer"></span>Use in focus timer</button>
-                      <button type="button" class="button compact-button danger" id="delete-managed-task" data-task-action="remove-task" data-save-first>Delete task</button>
+                      <button type="button" class="button compact-button" data-task-action="focus"><span data-icon="timer"></span>Use in focus timer</button>
+                      <button type="button" class="button compact-button danger" id="delete-managed-task" data-task-action="remove-task">Delete task</button>
                     </div>
                   </details>
                 </div>
                 <p class="form-error" id="managed-task-error" role="alert" hidden></p>
-                <div class="dialog-actions">
-                  <button type="button" class="button" data-task-action="close-editor">Cancel</button>
-                  <button type="submit" class="button primary">Save task</button>
+                <div class="task-save-status">
+                  <span id="managed-task-save-status" role="status">Edits save automatically</span>
+                  <button type="button" class="task-preview-button" data-task-action="retry-autosave" hidden>Retry</button>
                 </div>
               </footer>
             </form>
