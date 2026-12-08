@@ -70,3 +70,15 @@ The focus page shows today’s calendar. **Timeline** has day, week, and month v
 Focus totals use active time. Pauses and time outside the selected period are excluded.
 
 Markdown previews use the bundled [markdown-it 15.0.3](https://github.com/markdown-it/markdown-it) parser under its MIT license.
+
+## Tasks
+
+Open **Tasks** to capture work in Inbox or organize it into folders, lists, and sections. Open a task to add Markdown notes, tags, priority, or nested subtasks. Use Today, Tomorrow, Next 7 days, and Completed, or save a filter combining text, date, tag, status, priority, and list. The in-view search narrows the current collection.
+
+Switch between **List**, **Board**, and **Calendar**. A list’s board uses its sections as columns. Move a task by dragging it between columns or by changing its section in the task editor. Calendar shows dated tasks and lets you schedule work for a selected day.
+
+A task can have a start date and time, an end date and time, multiple reminders, and a daily, weekly, monthly, or yearly repeat interval. Completing a recurring task creates its next occurrence, including its subtasks. Reminders use the browser’s local time, with 09:00 for all-day tasks. Keep Pomo Grid open for in-app reminders or enable browser notifications under **Reminders**.
+
+Choose **Use in focus timer** from a task to select it for your next focus session. Saved sessions are linked to that task and contribute to the focus totals shown in its details.
+
+The Tasks workspace has no subscription or count quotas for accounts. Data is saved to the same SQLite database as focus sessions.

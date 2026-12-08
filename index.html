@@ -23,6 +23,7 @@
       </a>
       <nav class="navigation" aria-label="Workspace">
         <a href="#focus" data-page="focus" aria-current="page"><span data-icon="timer"></span><span>Focus timer</span></a>
+        <a href="#tasks" data-page="tasks"><span data-icon="tasks"></span><span>Tasks</span></a>
         <a href="#timeline" data-page="timeline"><span data-icon="chart"></span><span>Timeline</span></a>
       </nav>
       <div class="account-bar">
@@ -135,6 +136,145 @@
           <div id="recent-records"></div>
         </section>
       </section>
+      <section id="tasks-page" class="page" aria-labelledby="tasks-heading" hidden>
+        <header class="page-heading tasks-page-heading">
+          <div><h1 id="tasks-heading">Tasks</h1></div>
+          <div class="task-page-actions">
+            <button type="button" class="button" data-task-action="notifications" aria-label="Task reminders"><span data-icon="bell"></span><span>Reminders</span></button>
+            <button type="button" class="button primary" data-task-action="add"><span data-icon="plus"></span>New task</button>
+          </div>
+        </header>
+        <div class="tasks-layout">
+          <aside class="panel task-sidebar" aria-label="Task collections">
+            <button type="button" class="task-nav-toggle" aria-expanded="false" aria-controls="task-navigation">
+              <span data-icon="tasks"></span><span id="task-nav-label">Inbox</span><span data-icon="down"></span>
+            </button>
+            <div class="task-navigation" id="task-navigation"></div>
+          </aside>
+          <section class="panel task-main" aria-labelledby="task-view-heading">
+            <div class="task-view-heading">
+              <div><h2 id="task-view-heading" tabindex="-1">Inbox</h2><p id="task-view-summary" class="muted" aria-live="polite"></p></div>
+              <div id="task-view-actions"></div>
+            </div>
+            <div class="task-toolbar">
+              <label class="task-search"><span data-icon="search"></span><span class="sr-only">Search tasks</span><input id="task-search" type="search" placeholder="Search in this view" autocomplete="off"></label>
+              <label class="field task-sort"><span class="sr-only">Sort tasks</span><select id="task-sort">
+                <option value="date">Scheduled date</option><option value="priority">Priority</option>
+                <option value="title">Title</option><option value="created">Recently added</option>
+              </select></label>
+              <div class="range-tabs task-view-tabs" role="group" aria-label="Task view">
+                <button type="button" data-task-action="mode" data-value="list" aria-pressed="true">List</button>
+                <button type="button" data-task-action="mode" data-value="board" aria-pressed="false">Board</button>
+                <button type="button" data-task-action="mode" data-value="calendar" aria-pressed="false">Calendar</button>
+              </div>
+            </div>
+            <form id="quick-task-form" class="quick-task" autocomplete="off">
+              <span data-icon="plus"></span><label class="sr-only" for="quick-task-title">Quick add a task</label>
+              <input id="quick-task-title" name="title" placeholder="Add a task…" required>
+              <button class="button compact-button" type="submit">Add</button>
+            </form>
+            <div id="task-results"></div>
+          </section>
+          <aside class="panel task-details-pane" id="managed-task-panel" aria-labelledby="managed-task-title" hidden>
+            <form class="dialog-form" id="managed-task-form" autocomplete="off">
+              <div class="dialog-heading task-pane-heading"><h2 id="managed-task-title" tabindex="-1">New task</h2><button class="button icon-button small" type="button" data-task-action="close-editor" aria-label="Close task details"><span data-icon="close"></span></button></div>
+              <div class="task-pane-body">
+                <div class="task-detail-title">
+                  <button type="button" class="task-check" data-task-action="editor-complete" aria-label="Complete task" hidden></button>
+                  <label class="field"><span class="sr-only">Title</span><textarea name="title" rows="1" required placeholder="What needs to be done?"></textarea></label>
+                </div>
+                <div id="managed-task-parent" class="task-relationship" hidden></div>
+                <div class="task-detail-properties">
+                  <details id="managed-task-schedule" class="task-detail-schedule">
+                    <summary class="task-property">
+                      <span data-icon="calendar"></span><span id="managed-task-date-label">Set date</span>
+                      <span id="managed-task-repeats" hidden><span data-icon="repeat"></span><span class="sr-only">Repeats</span></span>
+                      <span id="managed-task-reminder-count" hidden><span data-icon="bell"></span><span id="managed-task-reminder-label"></span></span>
+                      <span data-icon="down"></span>
+                    </summary>
+                    <div class="task-schedule">
+                      <div class="task-date-shortcuts" role="group" aria-label="Date shortcuts">
+                        <button type="button" class="button compact-button" data-task-action="schedule-date" data-value="today">Today</button>
+                        <button type="button" class="button compact-button" data-task-action="schedule-date" data-value="tomorrow">Tomorrow</button>
+                        <button type="button" class="button compact-button" data-task-action="schedule-date" data-value="clear">Clear date</button>
+                      </div>
+                      <div class="form-grid">
+                        <label class="field">Scheduled date<input name="date" type="date"></label>
+                        <label class="field">Start time<input name="time" type="time"></label>
+                        <label class="field">End date<input name="endDate" type="date"></label>
+                        <label class="field">End time<input name="endTime" type="time"></label>
+                      </div>
+                      <div class="form-grid">
+                        <label class="field">Repeat<select name="repeat"><option value="">Never</option><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select></label>
+                        <label class="field">Repeat interval<input name="interval" type="number" min="1" step="1" value="1" required></label>
+                      </div>
+                      <div class="task-reminder-editor">
+                        <div class="task-small-heading"><span>Reminders</span><button type="button" class="button compact-button" data-task-action="add-reminder">Add reminder</button></div>
+                        <div id="managed-task-reminders"></div>
+                        <p class="muted" id="managed-reminder-help">Minutes before start. All-day tasks use 9:00 AM.</p>
+                      </div>
+                    </div>
+                  </details>
+                  <label class="task-property task-detail-priority">
+                    <span data-icon="flag"></span><span class="sr-only">Priority</span>
+                    <select name="priority"><option value="none">No priority</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+                  </label>
+                </div>
+                <section class="task-detail-notes" aria-labelledby="managed-task-notes-heading">
+                  <div class="task-small-heading">
+                    <h3 id="managed-task-notes-heading">Notes</h3>
+                  </div>
+                  <label class="field" hidden><span class="sr-only">Notes (Markdown)</span><textarea name="notes" rows="5" placeholder="Add a description…"></textarea></label>
+                  <div id="managed-task-markdown" class="markdown" role="group" aria-label="Notes preview" aria-description="Press Enter to edit notes." tabindex="0" hidden></div>
+                </section>
+                <section id="managed-task-subtasks" class="task-detail-subtasks" aria-labelledby="managed-subtasks-heading" hidden>
+                  <div class="task-small-heading">
+                    <h3 id="managed-subtasks-heading">Subtasks</h3><span class="muted" id="managed-subtasks-count"></span>
+                  </div>
+                  <ul class="task-child-list" id="managed-subtasks-list" hidden></ul>
+                  <div class="task-subtask-entry">
+                    <span data-icon="plus"></span>
+                    <label class="sr-only" for="managed-subtask-title">Subtask title</label>
+                    <input id="managed-subtask-title" placeholder="Add a subtask…">
+                    <button type="button" class="button compact-button" data-task-action="add-child" aria-label="Add subtask">Add</button>
+                  </div>
+                </section>
+                <div id="managed-task-history" class="task-focus-history" hidden></div>
+              </div>
+              <footer class="task-pane-footer">
+                <div class="task-pane-organize">
+                  <details id="managed-task-location" data-task-popover>
+                    <summary class="task-property"><span data-icon="list"></span><span id="managed-task-location-label">Inbox</span><span data-icon="down"></span></summary>
+                    <div class="task-pane-popup form-grid">
+                      <label class="field">List<select name="listId"></select></label>
+                      <label class="field">Section<select name="sectionId"></select></label>
+                    </div>
+                  </details>
+                  <details id="managed-task-tags" data-task-popover>
+                    <summary class="task-property"><span data-icon="tag"></span><span id="managed-task-tags-label">Tags</span></summary>
+                    <div class="task-pane-popup">
+                      <label class="field">Tags<input name="tags" placeholder="Separate with commas"></label>
+                    </div>
+                  </details>
+                  <details id="managed-task-tools" data-task-popover hidden>
+                    <summary class="task-property" aria-label="More task actions"><span data-icon="more"></span></summary>
+                    <div class="task-pane-popup task-pane-actions">
+                      <button type="button" class="button compact-button" data-task-action="focus"><span data-icon="timer"></span>Use in focus timer</button>
+                      <button type="button" class="button compact-button danger" id="delete-managed-task" data-task-action="remove-task">Delete task</button>
+                    </div>
+                  </details>
+                </div>
+                <p class="form-error" id="managed-task-error" role="alert" hidden></p>
+                <div class="task-save-status">
+                  <span id="managed-task-save-status" role="status">Edits save automatically</span>
+                  <button type="button" class="task-preview-button" data-task-action="retry-autosave" hidden>Retry</button>
+                </div>
+              </footer>
+            </form>
+          </aside>
+        </div>
+      </section>
+
       <footer class="source-footer">
         <a class="source-link" href="https://github.com/tlucanti/pomo-grid" target="_blank" rel="noopener noreferrer" aria-label="View source on GitHub (opens in a new tab)">
           <span class="source-link-icon" data-icon="code" aria-hidden="true"></span>
@@ -183,7 +323,8 @@
   <dialog id="task-dialog" aria-labelledby="task-dialog-title">
     <form id="task-form" class="dialog-form">
       <div class="dialog-heading"><h2 id="task-dialog-title">Focus task</h2><button class="button icon-button small" type="button" data-close aria-label="Close"><span data-icon="close"></span></button></div>
-      <label class="field">Task name<input type="text" name="task" maxlength="80" list="task-suggestions" placeholder="e.g. Write project brief"></label>
+      <label class="field" id="managed-focus-task-field" hidden>Managed task<select id="managed-focus-task"></select></label>
+      <label class="field">Task name<input type="text" name="task" list="task-suggestions" placeholder="e.g. Write project brief"></label>
       <div class="dialog-actions"><button class="button" type="button" data-close>Cancel</button><button type="submit" class="button primary">Save task</button></div>
     </form>
   </dialog>
@@ -195,7 +336,7 @@
         <p id="record-date-label"></p>
         <p id="record-summary" class="muted"></p>
       </div>
-      <label class="field">Task name <span class="optional">Optional</span><input type="text" name="task" maxlength="80" list="task-suggestions"></label>
+      <label class="field">Task name <span class="optional">Optional</span><input type="text" name="task" list="task-suggestions"></label>
       <label class="field" id="record-date-field">Session date<input type="date" name="date" required></label>
       <div class="session-time-fields">
         <div class="form-grid">
@@ -210,6 +351,39 @@
       <div class="dialog-actions"><button class="button danger" type="button" id="delete-record" hidden>Delete</button><button class="button" type="button" data-close>Cancel</button><button type="submit" class="button primary">Save session</button></div>
     </form>
   </dialog>
+
+  <dialog id="task-collection-dialog" aria-labelledby="task-collection-title">
+    <form class="dialog-form" id="task-collection-form" autocomplete="off">
+      <div class="dialog-heading"><h2 id="task-collection-title"></h2><button class="button icon-button small" type="button" data-close aria-label="Close"><span data-icon="close"></span></button></div>
+      <label class="field">Name<input name="name" required autofocus></label>
+      <label class="field" id="task-collection-folder">Folder<select name="folderId"></select></label>
+      <label class="field" id="task-collection-list">List<select name="listId"></select></label>
+      <div class="task-filter-fields" id="saved-task-filter-fields">
+        <div class="form-grid">
+          <label class="field">Date<select name="date"></select></label>
+          <label class="field">Status<select name="status"><option value="open">Open</option><option value="completed">Completed</option><option value="all">Any status</option></select></label>
+          <label class="field">Priority<select name="priority"></select></label>
+          <label class="field">Tag<input name="tag" list="task-tag-suggestions" placeholder="Any tag"></label>
+        </div>
+        <label class="field">Contains text<input name="query" placeholder="Any text"></label>
+      </div>
+      <p class="form-error" id="task-collection-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button danger" id="delete-task-collection" data-task-action="remove-collection" hidden>Delete</button>
+        <button type="button" class="button" data-close>Cancel</button>
+        <button type="submit" class="button primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="task-reminders-dialog" aria-labelledby="task-reminders-title">
+    <div class="dialog-form">
+      <div class="dialog-heading"><h2 id="task-reminders-title">Task reminders</h2><button class="button icon-button small" type="button" data-close aria-label="Close"><span data-icon="close"></span></button></div>
+      <p class="muted" id="task-notification-status"></p>
+      <button type="button" class="button" data-task-action="enable-notifications">Enable browser notifications</button>
+      <div id="task-reminder-list"></div>
+    </div>
+  </dialog>
+  <datalist id="task-tag-suggestions"></datalist>
 
   <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
     <div class="dialog-form">

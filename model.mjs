@@ -1,3 +1,5 @@
+import { emptyTasks } from "./tasks.mjs";
+
 export const MINUTE = 60_000;
 export const ROUNDS_PER_CYCLE = 4;
 export const DURATION_LIMITS = { focus: 180, short: 60, long: 90 };
@@ -29,6 +31,7 @@ export function initialState() {
     task: "",
     draft: { id: 0, text: "" },
     records: [],
+    tasks: emptyTasks(),
   };
 }
 
@@ -51,6 +54,8 @@ export function restoreState(saved) {
     settings,
     timer: saved.timer,
     task: saved.task || "",
+    taskId: saved.taskId,
+    tasks: saved.tasks ?? emptyTasks(),
     records: saved.records,
     round: restoreRound(saved),
     draft: saved.draft ?? { id: 0, text: "" },
@@ -81,6 +86,7 @@ export function startTimer(state, now) {
     timer.id = crypto.randomUUID();
     timer.startedAt = now;
     timer.task = state.task;
+    if (timer.phase === "focus" && state.taskId) timer.taskId = state.taskId;
   }
   timer.status = "running";
   timer.runningAt = now;
@@ -103,6 +109,7 @@ function saveTimerRecord(state, kind) {
     id: timer.id,
     kind,
     task: timer.task,
+    ...(timer.taskId && { taskId: timer.taskId }),
     note: state.draft.text,
     draftId: state.draft.id,
     noteEdit: state.draft.noteEdit,

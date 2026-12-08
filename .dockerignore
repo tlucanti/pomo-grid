@@ -13,3 +13,6 @@
 !vendor/
 !vendor/markdown-it.mjs
 !vendor/markdown-it.LICENSE
+!task-state.mjs
+!task-workspace.mjs
+!tasks.mjs
